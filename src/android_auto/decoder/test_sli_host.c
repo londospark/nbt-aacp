@@ -1,5 +1,6 @@
 /* Host test of nbt_sli.h: CarPlay Waze speed limit sign detection, condensed/wide digits,
- * split800 square-pixel aspect, single-digit 5, 90 vs 10, 130 vs 110/35/30, and sli_track confirmation.
+ * split800 square-pixel aspect, single-digit 5, 90 vs 10, 130 vs 110/35/30, and sli_track confirmation; Android Auto's
+ * whole picture and its rules (sli_track_aa).
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Valentin Radu
  *
@@ -397,6 +398,111 @@ static void test_pulse(void)
     check("pulse: a disc top right read (the map)", run_pulse(1100, 90, 40, "50", 17, 34, 3, 0) == 50);
 }
 
+/* Android Auto: the sign anywhere in the picture (Google Maps and Waze have it low beside the speed), no pulse, no
+ * alert; the one at the shown sign's place before another */
+static void test_android_picture(void)
+{
+    static const uint8_t kNight[3] = { 36, 47, 62 }, kDay[3] = { 238, 238, 232 }, kRed[3] = { 217, 48, 37 };
+    static const int kSpeeds[] = { 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130 };
+    char txt[8], label[80];
+    check("android: CarPlay's search leaves the lower half alone",
+          run_sign(1280, 480, 180, 420, 22, 22, 4, 2, kDay, kRed, 0, "30", 9, 17, 2, 256) == 0);
+    sli_reset(1);
+    for (size_t i = 0; i < sizeof(kSpeeds) / sizeof(kSpeeds[0]); ++i) {
+        snprintf(txt, sizeof(txt), "%d", kSpeeds[i]);
+        const int three = kSpeeds[i] >= 100;
+        snprintf(label, sizeof(label), "android: %d low on the left, day", kSpeeds[i]);
+        check(label, run_sign(1280, 480, 180, 420, 24, 24, 4, 2, kDay, kRed, 0, txt, three ? 8 : 11, 19, 2, 256) == kSpeeds[i]);
+        check("android: ... and its place", sli_near(g_sli_aa.x, g_sli_aa.y, 180, 420));
+        snprintf(label, sizeof(label), "android: %d low on the right, night", kSpeeds[i]);
+        check(label, run_sign(1280, 480, 1200, 430, 24, 24, 4, 2, kNight, kRed, 0, txt, three ? 8 : 11, 19, 2, 256) == kSpeeds[i]);
+    }
+    /* Google Maps' thin ring, however it lies on the pixels; the digits' boxes grow with the sign */
+    int read = 0, tried = 0;
+    for (int r = 16; r <= 30; ++r)
+        for (int at = 0; at < 4; ++at, ++tried)
+            read += run_sign(640, 480, 180 + (at & 1), 420 + (at >> 1), r, r, 2, 2, kDay, kRed, 0, "40", r * 9 / 20, r * 4 / 5, 2, 256) == 40;
+    check("android: a ring 2 px thin", read == tried);
+    if (read != tried) printf("     %d of %d\n", read, tried);
+    check("android: at the picture's edge", run_sign(1280, 480, 1255, 448, 22, 22, 4, 2, kDay, kRed, 0, "40", 10, 18, 2, 256) == 40);
+    check("android: stretched 800 x 480, low on the left",
+          run_sign(800, 480, 120, 420, 16, 26, 4, 0, kDay, kRed, 0, "60", 7, 19, 2, 410) == 60);
+    check("android: no pulse", run_pulse(1100, 90, 40, "50", 17, 34, 3, 0) == 0);
+
+    /* two signs, the better drawn one on the map: read alone it wins, but not over the shown sign's place */
+    const int w = 1280, h = 480;
+    uint8_t* a = (uint8_t*)malloc((size_t)w * h * 3), *b = (uint8_t*)malloc((size_t)w * h * 3);
+    struct yuv_frame f = frame_alloc(w, h);
+    draw_sign(a, w, h, 180, 420, 24, 24, 4, 2, kDay, kRed, 0, "30", 11, 19, 2);
+    draw_sign(b, w, h, 700, 200, 30, 30, 5, 2, kDay, kRed, 0, "70", 14, 24, 3);
+    for (int y = 160; y < 240; ++y)
+        memcpy(a + ((size_t)y * w + 660) * 3, b + ((size_t)y * w + 660) * 3, 80 * 3);
+    rgb_to_yuv420(a, &f);
+    int alert = 1;
+    g_sli_aa.ax = 180;
+    g_sli_aa.ay = 420;
+    check("android: the shown sign's place first",
+          sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 30 && alert == 0);
+    g_sli_aa.ax = 700;
+    g_sli_aa.ay = 200;
+    check("android: ... wherever that is", sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 70);
+    frame_free(&f);
+    free(a);
+    free(b);
+    sli_reset(0);
+}
+
+static int aa(int speed, int x, int y, int still, long long now)
+{
+    g_sli_aa.x = x;
+    g_sli_aa.y = y;
+    sli_track_aa(speed, still, now);
+    return g_sli.limit;
+}
+
+static void test_android_track(void)
+{
+    sli_reset(1);
+    aa(30, 180, 420, 0, 0);
+    aa(30, 180, 420, 0, 400);
+    check("android track: three reads in a second show nothing", aa(30, 180, 420, 0, 900) == 0 && !sli_aa_pending());
+    check("android track: standing for 3 s shows it", aa(30, 181, 421, 0, 1900) == 0 && aa(30, 181, 421, 0, 2800) == 30);
+    check("android track: another at the same place, once", aa(40, 180, 420, 0, 3300) == 30 && sli_aa_pending());
+    check("android track: ... twice", aa(40, 180, 420, 0, 3700) == 40);
+    /* a camera's 70 going by on the map, the app's sign covered: never shown, at no speed of the map */
+    int seen = 0;
+    for (int i = 0; i < 12; ++i)
+        seen |= aa(70, 700, 100 + 2 * i, 0, 4000 + 400 * i) == 70;
+    check("android track: a limit that moves with the map is none", !seen);
+    check("android track: the old one gone 6 s after its last read", g_sli.limit == 40 && aa(0, 0, 0, 0, 9800) == 0);
+    /* no picture for minutes: the same one again and again */
+    sli_reset(1);
+    for (int i = 0; i < 10; ++i)
+        seen |= aa(50, 180, 420, 1, 1000 + 2000 * i) != 0;
+    check("android track: a still picture alone shows nothing", !seen);
+    for (int i = 0; i < 4; ++i)
+        aa(50, 180, 420, 0, 30000 + 1000 * i);
+    int kept = 1;
+    for (int i = 0; i < 60; ++i)
+        kept &= aa(50, 180, 420, 1, 34000 + 3000 * i) == 50;
+    check("android track: a still picture keeps the shown one", kept);
+    /* reads too far apart, and one miss between */
+    sli_reset(1);
+    aa(60, 180, 420, 0, 1000);
+    aa(60, 180, 420, 0, 4000);
+    check("android track: reads 3 s apart do not add up", aa(60, 180, 420, 0, 7000) == 0);
+    aa(0, 0, 0, 0, 8000);
+    aa(60, 180, 420, 0, 9000);
+    check("android track: one miss between is all right", aa(60, 180, 420, 0, 10000) == 60);
+    /* the sign's place changes with the app's layout */
+    int gone = 0;
+    for (int i = 0; i < 4; ++i)
+        gone |= aa(60, 900, 400, 0, 11000 + 1000 * i) != 60;
+    check("android track: followed to its new place, never gone", !gone && g_sli.limit == 60 && g_sli_aa.ax == 900);
+    check("android track: no route for a while, then not at once", aa(60, 900, 400, 0, 60000) == 0);
+    sli_reset(0);
+}
+
 int main(void)
 {
     test_waze_condensed();
@@ -406,6 +512,10 @@ int main(void)
     test_pulse();
     test_pulse_alert();
     test_report_card();
+    test_android_picture();
+    test_android_track();
+    test_waze_condensed();   /* CarPlay's again after Android Auto */
+    test_pulse();
     printf("%d checks, %d failed\n", g_n, g_bad);
     return g_bad != 0;
 }

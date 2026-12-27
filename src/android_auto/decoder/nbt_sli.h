@@ -36,6 +36,16 @@ static const int kSliSin16[16] = {
     0, 392, 724, 946, 1024, 946, 724, 392, 0, -392, -724, -946, -1024, -946, -724, -392
 };
 
+/* Android Auto (Google Maps or Waze; the picture does not say which). Neither sends its limit in the guidance data, so
+ * it is read off the map as Waze's on CarPlay, but the sign can be anywhere: the whole picture is searched, and what
+ * the map draws (cameras with a limit, red labels) must not pass for it. The app's sign stands still on the screen and
+ * the map moves under it, so a limit counts only when read at the same place again (sli_track_aa), and the place it was
+ * found at wins from then on. The usual sign only: the pulse and the alerts are Waze's on CarPlay (sli_detect_alert,
+ * sli_detect_card) and would be guesses here. on: an Android Auto picture; x, y: where the last read found a sign;
+ * ax, ay: where the shown one stands (0: none shown) */
+enum { SLI_AA_NEAR = 4, SLI_AA_NEW = 3, SLI_AA_NEW_MS = 2800, SLI_AA_CHANGE = 2, SLI_AA_CAND_MS = 2500, SLI_AA_HOLD_MS = 6000 };
+static struct { int on, x, y, ax, ay; } g_sli_aa;
+
 static int sli_is_valid_speed(int v)
 {   /* 140 stays: Poland's and Bulgaria's motorways */
     static const int kValid[] = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140 };
@@ -262,11 +272,16 @@ static int sli_read_circle(const uint8_t* yp, int ystride, const uint8_t* up, co
 
     /* 1. Verify concentric red ring across 16 angles (r * 0.78..1.00) and non-red outer surround (r * 1.24) */
     int red_hits = 0, outer_red = 0;
+    /* a ring 2 px thin (Google Maps) mixes with the white round it and is measured 1 px small: looked for a little
+     * further out with Android Auto, or it is missed or found by how it lies on the pixels (PC 2026-12-27) */
+    const int rf_max = g_sli_aa.on ? 110 : 100;
     for (int a = 0; a < 16; ++a) {
         int hit = 0;
-        for (int rf = 78; rf <= 100 && !hit; rf += 4) {
+        for (int rf = 78; rf <= rf_max && !hit; rf += 4) {
             const int px = cx + (kSliCos16[a] * rx * rf) / (1024 * 100);
             const int py = cy + (kSliSin16[a] * ry * rf) / (1024 * 100);
+            if (px < 0 || px >= w || py < 0 || py >= h)
+                continue;
             const int yv = yp[py * ystride + px];
             const int uv = up[(py >> 1) * uvstride + (px >> 1)];
             const int vv = vp[(py >> 1) * uvstride + (px >> 1)];
@@ -598,6 +613,11 @@ static int sli_detect_alert(const uint8_t* yp, int ystride, const uint8_t* up, c
  * as 50 and 5 just after recalculations, the map moving) */
 static int sli_x0_pct = 0, sli_y1_pct = 50;
 
+static int sli_near(int x0, int y0, int x1, int y1)
+{
+    return abs(x0 - x1) <= SLI_AA_NEAR && abs(y0 - y1) <= SLI_AA_NEAR;
+}
+
 static int sli_read_pulse(const uint8_t* yp, int ystride, const uint8_t* up, const uint8_t* vp, int uvstride, int w, int h,
                           int x_aspect_q8, int* out_conf)
 {
@@ -772,7 +792,8 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
 
     int best_speed = 0, best_conf = 0, best_cx = 0, best_cy = 0, best_ry = 0;
     int tried[32][4], ntried = 0;
-    const int y_min = 24, y_max = act_h * sli_y1_pct / 100 < act_h - 8 ? act_h * sli_y1_pct / 100 : act_h - 8;
+    const int y1_pct = g_sli_aa.on ? 100 : sli_y1_pct;
+    const int y_min = 24, y_max = act_h * y1_pct / 100 < act_h - 8 ? act_h * y1_pct / 100 : act_h - 8;
     const int x_min = w * sli_x0_pct / 100 > 12 ? w * sli_x0_pct / 100 : 12, x_max = w - 12;
 
     for (int y = y_min; y < y_max; y += 2) {
@@ -895,6 +916,8 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
             int conf = 0;
             const int sp = sli_read_circle(yp, ystride, up, vp, uvstride, w, act_h, cx, cy, rx, ry, irx, iry,
                                            x_aspect_q8, &conf);
+            if (sp > 0 && g_sli_aa.on && g_sli_aa.ax && sli_near(cx, cy, g_sli_aa.ax, g_sli_aa.ay))
+                conf += 1000;   /* the app's own sign before any on the map */
             if (sp > 0 && conf > best_conf) {
                 best_speed = sp;
                 best_conf = conf;
@@ -903,6 +926,11 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
                 best_ry = ry;
             }
         }
+    }
+    if (g_sli_aa.on) {
+        g_sli_aa.x = best_cx;
+        g_sli_aa.y = best_cy;
+        return best_speed;
     }
     if (!best_speed) {   /* none of the usual sign: Waze's speeding pulse */
         int conf = 0;
@@ -979,6 +1007,70 @@ static void sli_track(int speed, int alert, long long now)
     sli_write_state(g_sli.limit, g_sli.alert);
     if (g_sli.limit != limit || g_sli.alert != was)
         say("speed limit sign: %d km/h, alert %d", g_sli.limit, g_sli.alert);
+}
+
+/* the same for Android Auto: a limit is new only after SLI_AA_NEW reads of it at one place over SLI_AA_NEW_MS (a limit
+ * the map draws stands nearly still too while the car creeps: PC 2026-12-27, up to 8 px a second), or after
+ * SLI_AA_CHANGE where the shown one stands, none of them more than SLI_AA_CAND_MS apart. It goes SLI_AA_HOLD_MS after
+ * it was last read there: no sign rather than an old one. still: the same picture read again, as the phone sends none while the map stands
+ * (at a red light): that keeps the shown limit, but never makes a new one, as a picture always agrees with itself.
+ * The number is the sign's, in the country's own unit */
+static struct { int x, y; long long since, at; } g_sli_cand;
+
+/* a read soon to confirm a change (sn_gap_aa_ms): only where the shown limit stands */
+static int sli_aa_pending(void)
+{
+    return g_sli.hits && g_sli.limit && sli_near(g_sli_cand.x, g_sli_cand.y, g_sli_aa.ax, g_sli_aa.ay);
+}
+
+static void sli_track_aa(int speed, int still, long long now)
+{
+    const int was = g_sli.limit, x = g_sli_aa.x, y = g_sli_aa.y;
+    if (g_sli.limit && now - g_sli.seen > SLI_AA_HOLD_MS)
+        g_sli.limit = g_sli_aa.ax = g_sli_aa.ay = 0;
+    if (g_sli.hits && now - g_sli_cand.at > SLI_AA_CAND_MS)
+        g_sli.cand = g_sli.hits = 0;
+    const int there = speed > 0 && g_sli.limit && sli_near(x, y, g_sli_aa.ax, g_sli_aa.ay);
+    if (there && speed == g_sli.limit) {
+        g_sli.seen = now;
+        g_sli.cand = g_sli.hits = 0;
+    } else if (speed > 0 && !still) {
+        if (g_sli.hits && speed == g_sli.cand && sli_near(x, y, g_sli_cand.x, g_sli_cand.y)) {
+            ++g_sli.hits;
+        } else {
+            g_sli.cand = speed;
+            g_sli.hits = 1;
+            g_sli_cand.x = x;   /* the first read's: a thing creeping along with the map leaves it */
+            g_sli_cand.y = y;
+            g_sli_cand.since = now;
+        }
+        g_sli_cand.at = now;
+        if (there ? g_sli.hits >= SLI_AA_CHANGE : g_sli.hits >= SLI_AA_NEW && now - g_sli_cand.since >= SLI_AA_NEW_MS) {
+            g_sli.limit = speed;
+            g_sli.seen = now;
+            g_sli_aa.ax = x;
+            g_sli_aa.ay = y;
+            g_sli.cand = g_sli.hits = 0;
+        }
+    }
+    g_sli.alert = 0;
+    sli_write_state(g_sli.limit, 0);
+    if (g_sli.limit != was) {
+        if (g_sli.limit)
+            say("speed limit sign: %d, read at %d,%d", g_sli.limit, x, y);
+        else
+            say("speed limit sign: %d not read any more", was);
+    }
+}
+
+/* another phone (on: Android Auto), or the sign turned off: nothing kept of the last one */
+static void sli_reset(int on)
+{
+    memset(&g_sli, 0, sizeof(g_sli));
+    memset(&g_sli_aa, 0, sizeof(g_sli_aa));
+    memset(&g_sli_cand, 0, sizeof(g_sli_cand));
+    g_sli_aa.on = on;
+    unlink(SLI_OUT_FILE);
 }
 
 #endif

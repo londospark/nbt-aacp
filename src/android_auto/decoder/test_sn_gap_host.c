@@ -22,6 +22,8 @@ int main(void)
     /* readback */
     check("readback: to confirm (no key frame to ask for)", sn_gap_ms(1, 0, 1) == 150);
     check("readback: else every 500 ms", sn_gap_ms(0, 0, 1) == 500 && sn_gap_ms(0, 1, 1) == 500);
+    /* Android Auto: seldomer, as each read takes the whole 1280 x 720 */
+    check("android: every second, 400 ms to confirm", sn_gap_aa_ms(0) == 1000 && sn_gap_aa_ms(1) == 400);
     printf("%d checks, %d failed\n", g_n, g_bad);
     return g_bad != 0;
 }

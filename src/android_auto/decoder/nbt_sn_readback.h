@@ -93,6 +93,25 @@ static inline int sn_waze_guiding(void)
     return waze;
 }
 
+/* the same for Android Auto, whose guidance has no src=: a route is guided (1) or computed again (3) */
+static inline int sn_nav_android(const char* text)
+{
+    return (strstr(text, "status=1\n") || strstr(text, "status=3\n")) && !strstr(text, "src=screen\n");
+}
+static inline int sn_android_guiding(void)
+{
+    char text[600];
+    struct stat st;
+    const int fd = open(NAV_STATE, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    const ssize_t n = read(fd, text, sizeof(text) - 1);
+    text[n > 0 ? n : 0] = 0;
+    const int guiding = fstat(fd, &st) == 0 && time(0) - st.st_mtime <= 15 && sn_nav_android(text);
+    close(fd);
+    return guiding;
+}
+
 enum {
     SN_RB_MODE_NV12 = 0,     /* NVVAVideoSurfaceGetBits mode 0: Y in plane 0, interleaved UV in plane 1 */
     SN_RB_MODE_YV12 = 1,     /* NVVAVideoSurfaceGetBits mode 1: Y in plane 0, V in plane 1, U in plane 2 */
@@ -122,12 +141,12 @@ static inline enum sn_rb_state sn_rb_decide(int flag_exists, int has_symbol, int
     return failed ? SN_RB_FAILED : SN_RB_ON;
 }
 
-/* Whether nbt_decoder needs g_nv_lock and surface readback active right now: ONLY when CarPlay hardware decoding is
- * running, readback is on (no decoder.snreadback-off) and healthy, AND the Waze turn-card / speed-limit reader is actually on. */
-static inline int sn_rb_want_active(int flag_exists, int has_symbol, int failed, int reader_on, int carplay,
-                                    int hw_active)
+/* Whether nbt_decoder needs g_nv_lock and surface readback active right now: ONLY when hardware decoding is running,
+ * readback is on (no decoder.snreadback-off) and healthy, AND the speed-limit reader is actually on (CarPlay or, since
+ * 2026-12-27, Android Auto: decoder.speedlimit). */
+static inline int sn_rb_want_active(int flag_exists, int has_symbol, int failed, int reader_on, int hw_active)
 {
-    return carplay && hw_active && reader_on && sn_rb_decide(flag_exists, has_symbol, failed) == SN_RB_ON;
+    return hw_active && reader_on && sn_rb_decide(flag_exists, has_symbol, failed) == SN_RB_ON;
 }
 
 /* Whether the current readback tick needs the full surface (Y + chroma for sli_analyze_yuv) vs only the top half of

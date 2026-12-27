@@ -86,13 +86,19 @@ static void test_switches(void)
     check(SN_SIGN_KEY_MS == 2000, "cp_screen: a key frame each 2 s for the sign");
 
     /* Strict gating of g_nv_lock / readback: only when CarPlay + hw + reader_on + snreadback + symbol + !failed */
-    check(sn_rb_want_active(1, 1, 0, 1, 1, 1) == 1, "active: all conditions met -> ON");
-    check(sn_rb_want_active(0, 1, 0, 1, 1, 1) == 0, "active: flag absent -> OFF");
-    check(sn_rb_want_active(1, 1, 0, 0, 1, 1) == 0, "active: screennav/speedlimit off -> OFF");
-    check(sn_rb_want_active(1, 1, 0, 1, 0, 1) == 0, "active: Android Auto (not CarPlay) -> OFF");
-    check(sn_rb_want_active(1, 1, 0, 1, 1, 0) == 0, "active: CPU decoder (not hw) -> OFF");
-    check(sn_rb_want_active(1, 0, 0, 1, 1, 1) == 0, "active: symbol missing -> OFF");
-    check(sn_rb_want_active(1, 1, 1, 1, 1, 1) == 0, "active: failed -> OFF");
+    check(sn_rb_want_active(1, 1, 0, 1, 1) == 1, "active: all conditions met -> ON");
+    check(sn_rb_want_active(0, 1, 0, 1, 1) == 0, "active: flag absent -> OFF");
+    check(sn_rb_want_active(1, 1, 0, 0, 1) == 0, "active: speedlimit off -> OFF");
+    check(sn_rb_want_active(1, 1, 0, 1, 0) == 0, "active: CPU decoder (not hw) -> OFF");
+    check(sn_rb_want_active(1, 0, 0, 1, 1) == 0, "active: symbol missing -> OFF");
+    check(sn_rb_want_active(1, 1, 1, 1, 1) == 0, "active: failed -> OFF");
+
+    /* Android Auto's sign: while the phone guides, never off CarPlay's Waze card */
+    check(sn_nav_android("seq=1\nstatus=1\ntype=7\n"), "android: guiding");
+    check(sn_nav_android("seq=1\nstatus=3\ntype=7\n"), "android: computing the route again");
+    check(!sn_nav_android("seq=1\nstatus=2\ntype=7\n") && !sn_nav_android("seq=1\nstatus=0\n") && !sn_nav_android(""),
+          "android: no route");
+    check(!sn_nav_android("status=1\ntype=7\nsrc=screen\n"), "android: not CarPlay's Waze card");
 
     /* Decoupled speed-sign full-frame cadence */
     check(sn_rb_want_full_frame(0, 0, 5000, 0, SN_RB_SLI_MS) == 0, "full_frame: sign off -> luma-only");

@@ -234,8 +234,8 @@ its parameters (offset 0x0c) without any copy on the CPU. With `--hw`:
   While readback is active (no `decoder.snreadback-off` and no `/fs/ram3/nbt-aa-native/decoder.snreadfail`),
   `nbt_carplay` suppresses its 1 s reader key-frame requests (keeping the separate 3 s still-screen and page-return key
   frames unchanged). All `INvVideo` calls (`QueueTaskAndWait` on `CNvVideoKDWM`'s worker thread) and surface readback
-  are serialized under one leaf mutex (`g_nv_lock`) **only while readback is active** (CarPlay + `--hw` +
-  readback on + `decoder.screennav`/`decoder.speedlimit`; zero mutex calls otherwise, with a display-thread
+  are serialized under one leaf mutex (`g_nv_lock`) **only while readback is active** (`--hw` + readback on +
+  `decoder.speedlimit`, with CarPlay or, since 2026-12-27, Android Auto, whose picture is read every second; zero mutex calls otherwise, with a display-thread
   barrier on enable and drain on disable). Car 2026-12-16: unlocked concurrent `GetBits` wedged `VideoRenderFrame`
   with `0x80190053` after ~17 s; with `g_nv_lock`, 866 consecutive readbacks ran over 7.6 min at 30 fps with 0 decode
   or render errors and 0 dropped frames (full 900 KB `GetBits` ~59 ms each). If `NVVAVideoSurfaceGetBits` is missing,

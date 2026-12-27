@@ -22,7 +22,8 @@
 // cluster / HUD" unticked). Always (owner 2026-12-21, options until then): the lane row, a road's street name over its
 // number, the Waze reader's guidance. The phone map's speed limit sign and alert badge (/fs/ram3/nbt-aa-speedlimit,
 // nbt_decoder's) show only with decoder.speedlimit (its word: both, cluster or hud) and while the Waze reader guides
-// (status=1, src=screen): none with Apple Maps or Google Maps, whose own guidance is all they get (owner 2026-12-15).
+// (status=1, src=screen) or an Android phone does (its map's sign, 2026-12-27): none with Apple Maps or Google Maps on
+// CarPlay, whose own guidance is all they get (owner 2026-12-15).
 // One drawing path (2026-12-21): every arrow is the navigation's own shape (gv_shapes.hpp), read from the head unit's
 // files or the copy built in; where neither is there, no arrow is drawn, the distance, street, bar and sign stay.
 // usage: nbt_cluster [--seconds N]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
@@ -1182,12 +1183,13 @@ int speedWhere() {
     }
     return where;
 }
-bool aaRunning() {
+bool stateSays(const char* what) {
     FILE* f = fopen(kAaState, "r");
     if (!f) return false;
     char buf[160]; size_t n = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); buf[n] = 0;
-    return strstr(buf, "state=running") != 0;
+    return strstr(buf, what) != 0;
 }
+bool aaRunning() { return stateSays("state=running"); }
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
 }
@@ -2510,7 +2512,9 @@ int main(int argc, char** argv) {
             if (!g_6wa && isRoundabout(big) && !n.hasAngle && !noWay) { n.hasAngle = true; n.angle = 90 * n.exitNo; }
             const long long ang = n.hasAngle ? n.angle : -999;
             const int where = speedWhere();
-            if (where && n.status == 1 && n.screen && !demo && !liveDemo) readSpeed(n);   // only while the Waze reader guides
+            // only while the Waze reader guides, or an Android phone does (nbt_decoder reads its map then): never with
+            // Apple Maps or Google Maps on CarPlay
+            if (where && !demo && !liveDemo && (n.screen ? n.status == 1 : stateSays("kind=android"))) readSpeed(n);
             // with BMW's shapes, BMW's view of the manoeuvre (gv_shapes.hpp): its phase by the distance, the view by it
             int btype; unsigned bout;
             gv::fromAa(big, n.hasAngle, n.angle, btype, bout);

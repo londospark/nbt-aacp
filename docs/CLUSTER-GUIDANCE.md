@@ -210,7 +210,7 @@ half below the turn card; the owner's screenshot, 2026-12-19), and Waze's pulse 
 read of it (so the driver notices the new limit). The sign and the pulse are looked for only in the top half of the
 picture, all its width (Waze's sign: top right on the map, elsewhere on CarPlay's home screen): the whole picture was
 searched, and red with white digits low on the map read as a limit (car log 2026-12-19: 90 read as 50 and 5 right
-after recalculations). Waze's only, never for Apple Maps or Google Maps. In the cluster: on a 6WB in the road sign
+after recalculations). On CarPlay Waze's only, never for Apple Maps or Google Maps. In the cluster: on a 6WB in the road sign
 picture 0x18 / 0x19 after the shield; on a 6WA as filled polygons after the picture in its buffers. In the HUD: on a
 6WB's as filled polygons after the arrow on its plane, the sign left of the arrow's box and the alert under it (x 9..45,
 y 34..98 of 176 x 116); with `hud-6wa-05` at 18,49 and 102,49; on the colour HUD at the bottom left (ring and triangle
@@ -218,6 +218,20 @@ colour 0x02, digits 0x04). A 6WA drawing into 0x09 / 0x0A has the sign at 168,96
 white disc, a red ring 0x0B, black digits 0x0A) and the alert above it at 168,49 (radius 28), the picture moved 13 right
 and drawn at 80 % (the owner's values from the Cluster page, 2026-12-21; until then the sign at 175,34 r 25, the alert
 at 175,88 r 16, the picture as it comes).
+
+Android Auto (2026-12-27, not car-tested): the phone's guidance data has no limit (Google Maps, Waze), so with the same
+setting the sign is read off its map, whichever of the two draws it, while the phone guides (`status=1` or `3`, session
+`kind=android`). The number is shown as it is on the sign, mph or km/h. The app's sign can be anywhere, so the whole picture is
+searched, with rules of its own (`sli_track_aa` in `nbt_sli.h`):
+
+- A new sign counts after 3 s at the same place on the screen: a limit the map itself draws (a camera's) moves with the map.
+- Another number at that place counts after two reads, within about 1.5 s.
+- 6 s after its last read it goes. While the map stands still the phone sends no pictures: the last one is read again, which
+  keeps the sign at a red light but never makes a new one.
+- No alert and no pulse: how they look is known from Waze on CarPlay only.
+- Not read: the white rectangular US signs, and any sign while the map is not on the screen.
+- It needs the car's decoder with readback (the default) or the software decoder; the log is `nbt_decoder`'s, `speed limit
+  sign: 30, read at 180,420`.
 
 Test options of `nbt_cluster` (stop the running one first: both would use the same link; each logs every answer):
 `--fill X,Y,W,H [--inst HEX] [--colour HEX]` a rectangle into an area (without `--inst` a 6WA's arrow pair);
