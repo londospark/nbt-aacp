@@ -445,6 +445,21 @@ static void test_android_picture(void)
     g_sli_aa.ay = 420;
     check("android: the shown sign's place first",
           sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 30 && alert == 0);
+    /* a small one on the map beside the app's, none shown yet (Waze, phone 2026-12-27) */
+    sli_reset(1);
+    draw_sign(b, w, h, 700, 300, 14, 14, 3, 1, kDay, kRed, 0, "40", 6, 11, 2);
+    draw_sign(a, w, h, 180, 420, 24, 24, 4, 2, kDay, kRed, 0, "30", 11, 19, 2);
+    uint8_t* c = (uint8_t*)malloc((size_t)w * h * 3);
+    memcpy(c, a, (size_t)w * h * 3);
+    for (int y = 260; y < 340; ++y)
+        memcpy(c + ((size_t)y * w + 660) * 3, b + ((size_t)y * w + 660) * 3, 80 * 3);
+    rgb_to_yuv420(c, &f);
+    check("android: the larger sign before one is shown", sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 30);
+    free(c);
+    draw_sign(b, w, h, 700, 300, 30, 30, 5, 2, kDay, kRed, 0, "70", 14, 24, 3);
+    for (int y = 260; y < 340; ++y)
+        memcpy(a + ((size_t)y * w + 660) * 3, b + ((size_t)y * w + 660) * 3, 80 * 3);
+    rgb_to_yuv420(a, &f);
     g_sli_aa.ax = 700;
     g_sli_aa.ay = 300;
     check("android: ... wherever that is", sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 70);
@@ -469,6 +484,30 @@ static void test_android_picture(void)
     g_sli_aa.ay = 420;
     check("android: ... the shown one is still read",
           sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 30 && g_sli_aa.x == 180);
+
+    /* the look at the brightness alone between two full reads */
+    static const char* const kTo[] = { "20", "40", "50", "60", "80", "90" };
+    sli_reset(1);
+    draw_sign(b, w, h, 445, 441, 19, 19, 2, 2, kDay, kRed, 0, "30", 8, 15, 2);
+    rgb_to_yuv420(b, &f);
+    for (int i = 0; i < 4; ++i) {
+        const int sp = sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert);
+        sli_track_aa(sp, 0, 1000 * i);
+        sli_watch_full(f.y, w, h, sp, 1000 * i);
+    }
+    check("android look: rows down to the sign's digits", g_sli.limit == 30 && sli_watch_due(3600) > 441 && sli_watch_due(3600) < 460);
+    sli_watch_look(f.y, w, h, 3600);
+    check("android look: the same sign stays", !g_sli_watch.changed && g_sli.seen == 3600);
+    check("android look: a full read every 15 s anyhow", sli_watch_due(17900) && !sli_watch_due(18000));
+    sli_watch_look(f.y, w / 2, h, 3700);
+    check("android look: another picture size is a change", g_sli_watch.changed && !sli_watch_due(3800));
+    for (size_t i = 0; i < sizeof(kTo) / sizeof(kTo[0]); ++i) {
+        g_sli_watch.changed = 0;
+        draw_sign(b, w, h, 445, 441, 19, 19, 2, 2, kDay, kRed, 0, kTo[i], 8, 15, 2);
+        rgb_to_yuv420(b, &f);
+        sli_watch_look(f.y, w, h, 3800);
+        check("android look: another number is seen", g_sli_watch.changed && g_sli.seen == 3600);
+    }
 
     /* Google Maps' 70: ring pixels above the digits, inside the measured disc (the inner radius 2 px too large) */
     draw_sign(b, w, h, 445, 441, 19, 19, 2, 2, kDay, kRed, 0, "70", 10, 15, 2);
@@ -534,6 +573,9 @@ static void test_android_track(void)
         gone |= aa(60, 900, 400, 0, 11000 + 1000 * i) != 60;
     check("android track: followed to its new place, never gone", !gone && g_sli.limit == 60 && g_sli_aa.ax == 900);
     check("android track: no route for a while, then not at once", aa(60, 900, 400, 0, 60000) == 0);
+    check("android track: ... but back at its place after two reads", sli_aa_pending() && aa(60, 900, 400, 0, 60200) == 60);
+    check("android track: elsewhere 3 s again", aa(0, 0, 0, 0, 70000) == 0 && aa(50, 300, 400, 0, 70200) == 0 &&
+          !sli_aa_pending() && aa(50, 300, 400, 0, 70400) == 0);
     sli_reset(0);
 }
 

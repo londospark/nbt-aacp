@@ -58,8 +58,13 @@ static int sn_gap_ms(int pending, int ask, int readback)
 
 /* the same with Android Auto (readback alone: the phone is not asked for key frames). Its picture is 1280 x 720 of
  * which 480 rows show, and a read takes all of it: 1.5 times CarPlay's 58 ms, in which the car can show no other
- * picture. So half as often; sooner only to confirm a change of the shown limit (sli_aa_pending) */
-static int sn_gap_aa_ms(int pending) { return pending ? 400 : 1000; }
+ * picture. So half as often while there is no sign. With one shown the next is a look at its brightness alone, less than
+ * half of that (watch: sli_watch_due), and a full read follows at once when the digits changed, again to confirm it
+ * (pending: sli_aa_pending), and sooner while the shown sign is not found (lost). cheap: pictures from the CPU */
+static int sn_gap_aa_ms(int pending, int changed, int watch, int lost, int cheap)
+{
+    return changed ? 50 : pending ? 200 : watch ? 700 : lost || cheap ? 500 : 1000;
+}
 
 /* A card that stands still while the car drives on is no guidance any more (car 2026-12-15: Waze hung on the iPhone, its
  * card said 480 m for 5 minutes and the cluster with it, while the map still moved). Metres driven by the car's speed

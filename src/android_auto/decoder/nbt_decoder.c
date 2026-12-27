@@ -2178,6 +2178,7 @@ static struct {
     int in_flight;          /* 1 while sn_thread is executing a work item (still using g_sn.y / g_sn.uv) */
     pthread_cond_t hw_done; /* signaled when hw_reading clears (for sn_hw_drain) */
     volatile int rb_enabled;/* 1 when readback is on and usable */
+    int no_watch;           /* 1: the brightness alone could not be read (the thread's) */
     volatile int rb_failed; /* 1 after SN_RB_FAIL_LIMIT consecutive GetBits failures in this session */
     int rb_fail_file;       /* 1 if this process wrote decoder.snreadfail */
     int rb_reset_streak;    /* 1: sn_thread resets fail_streak on next wake (new session / re-enabled) */
@@ -2455,8 +2456,10 @@ static int sn_have_fast_luma(void)
  *   - else (want_full == 1 or fast-luma symbols absent): full frame via NVVAVideoSurfaceGetBits mode 0 (NV12, ~58 ms
  *     via memcpy; car 2026-12-16 showed mode 1 YV12 took 129 ms because libnmsdk 0x6e440 does byte-by-byte reads from
  *     the uncached GPU staging buffer) + cached-RAM de-interleave into g_sn.uv when want_full is set (< 0.5 ms).
+ * luma_rows: how many rows from the top the first takes (0: the top half). Android Auto's look at the shown sign: the
+ * same call as the car-proven one, only taller. If that fails there are full reads only (g_sn.no_watch), nothing else.
  * Sets *got_chroma = 1 when g_sn.uv was freshly populated. Returns 1 when g_sn.y is ready. */
-static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_full, int* got_chroma,
+static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_full, int luma_rows, int* got_chroma,
                                struct sn_rb_stats* rb_st)
 {
     *got_chroma = 0;
@@ -2468,7 +2471,7 @@ static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_ful
     const unsigned sh = *(const uint16_t*)((const uint8_t*)surface + 0x1e);
     const unsigned fmt = *(const uint32_t*)((const uint8_t*)surface + 0x24);
     const int out_h = shown_rows(pic_h);
-    const int top_rows = ((out_h / 2) + 1) & ~1;
+    const int top_rows = luma_rows > 0 && luma_rows <= out_h ? luma_rows : ((out_h / 2) + 1) & ~1;
     const int fast_luma = !want_full && sn_have_fast_luma();
     int ok_rb = 0;
     long long rb_us = 0;
@@ -2538,6 +2541,11 @@ static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_ful
         pthread_mutex_unlock(&g_nv_lock);
         rb_us = now_us() - rb_t0;
         sn_hw_release_taken();
+    }
+    if (!ok_rb && fast_luma && luma_rows) {
+        g_sn.no_watch = 1;
+        say("speed limit sign: no look at the brightness alone (%lld us), full reads", rb_us);
+        return 0;
     }
     const int tripped = sn_rb_stats_record_kind(rb_st, ok_rb, fast_luma, rb_us, SN_RB_FAIL_LIMIT);
     if (!ok_rb) {
@@ -2635,8 +2643,11 @@ static void* sn_thread(void* arg)
             if (need && !g_quit) {
                 /* the sign needs the colour: every read the whole picture (the luma-only reads in between were the
                  * turn card's, read off the AltScreen now) */
-                const int want_full = sign;
-                pic = sn_readback_surface(rb_surf, rb_w, rb_h, want_full, &got_chroma, &rb_st);
+                const int look = android && g_sli_aa.on && !g_sn.no_watch && sn_have_fast_luma() ? sli_watch_due(now_ms()) : 0;
+                const int want_full = sign && !look;
+                pic = sn_readback_surface(rb_surf, rb_w, rb_h, want_full, look, &got_chroma, &rb_st);
+                if (pic && look)
+                    sli_watch_look(g_sn.y, g_sn.w, g_sn.h, now_ms());
             } else {
                 sn_hw_release_taken();
             }
@@ -2664,9 +2675,10 @@ static void* sn_thread(void* arg)
                                                      g_sn.uv + (size_t)(g_sn.w / 2) * (size_t)(g_sn.h / 2), g_sn.w / 2,
                                                      g_sn.w & ~1, g_sn.h & ~1, x_aspect_q8, &alert);
             last_sli_ms = now_ms();
-            if (android)
+            if (android) {
                 sli_track_aa(speed, still, last_sli_ms);
-            else
+                sli_watch_full(g_sn.y, g_sn.w, g_sn.h, speed, last_sli_ms);
+            } else
                 sli_track(speed, alert, last_sli_ms);
         }
         int ok = 0;
@@ -2765,7 +2777,9 @@ static void* sn_thread(void* arg)
             bytes = max_bytes = 0;
             sn_rb_stats_reset_window(&rb_st);
         }
-        g_sn.gap = android ? sn_gap_aa_ms(sign && sli_aa_pending()) :
+        g_sn.gap = android ? sn_gap_aa_ms(need && sli_aa_pending(), need && g_sli_watch.changed,
+                                          work == SN_WORK_HW && !g_sn.no_watch && sn_have_fast_luma() && g_sli_watch.valid,
+                                          need && g_sli.limit && !g_sli_watch.valid, work == SN_WORK_CPU) :
                    sn_gap_ms(sign && g_sli.hits == 1 && g_sli.cand != g_sli.limit, work == SN_WORK_AU && g_sn.gap,
                              sn_readback_active());   /* still busy: uv and g_sli are the thread's */
         if (!g_sn.gap)

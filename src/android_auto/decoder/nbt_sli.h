@@ -45,9 +45,10 @@ static const int kSliSin16[16] = {
  * found at wins from then on. The usual sign only: the pulse and the alerts are Waze's on CarPlay (sli_detect_alert,
  * sli_detect_card) and would be guesses here. on: an Android Auto picture; x, y: where the last read found a sign;
  * ax, ay: where the shown one stands (0: none shown); geo, ageo: the measures of both (centre, outer and inner radii);
- * known: the shown one is looked at where it stands, whatever touches its ring */
-enum { SLI_AA_NEAR = 4, SLI_AA_NEW = 3, SLI_AA_NEW_MS = 2800, SLI_AA_CHANGE = 2, SLI_AA_CAND_MS = 2500, SLI_AA_HOLD_MS = 6000 };
-static struct { int on, x, y, ax, ay, geo[6], ageo[6], known; } g_sli_aa;
+ * known: the shown one is looked at where it stands, whatever touches its ring; kx, ky, kr: where the last shown one
+ * stood and its radius, kept when it goes (a roundabout, a road without a limit): back there it is the app's */
+enum { SLI_AA_FULL_MS = 15000 /* sli_watch_due */, SLI_AA_NEAR = 4, SLI_AA_NEW = 3, SLI_AA_NEW_MS = 2800, SLI_AA_CHANGE = 2, SLI_AA_CAND_MS = 2500, SLI_AA_HOLD_MS = 6000 };
+static struct { int on, x, y, ax, ay, geo[6], ageo[6], known, kx, ky, kr; } g_sli_aa;
 
 static int sli_is_valid_speed(int v)
 {   /* 140 stays: Poland's and Bulgaria's motorways */
@@ -941,8 +942,11 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
             int conf = 0;
             const int sp = sli_read_circle(yp, ystride, up, vp, uvstride, w, act_h, cx, cy, rx, ry, irx, iry,
                                            x_aspect_q8, &conf);
-            if (sp > 0 && g_sli_aa.on && g_sli_aa.ax && sli_near(cx, cy, g_sli_aa.ax, g_sli_aa.ay))
-                conf += 1000;   /* the app's own sign before any on the map */
+            if (sp > 0 && g_sli_aa.on) {   /* the app's own sign before any on the map: where it stands or last stood, */
+                conf += 20 * ry;           /* else the larger (Waze's own r 24, a camera's on its map r 14) */
+                if (g_sli_aa.ax ? sli_near(cx, cy, g_sli_aa.ax, g_sli_aa.ay) : g_sli_aa.kx && sli_near(cx, cy, g_sli_aa.kx, g_sli_aa.ky))
+                    conf += 2000;
+            }
             if (sp > 0 && conf > best_conf) {
                 best_speed = sp;
                 best_conf = conf;
@@ -1059,10 +1063,59 @@ static void sli_track(int speed, int alert, long long now)
  * The number is the sign's, in the country's own unit */
 static struct { int x, y; long long since, at; } g_sli_cand;
 
-/* a read soon to confirm a change (sn_gap_aa_ms): only where the shown limit stands */
+/* a read soon to confirm a change (sn_gap_aa_ms): only where the shown limit stands, or the last one stood */
 static int sli_aa_pending(void)
 {
-    return g_sli.hits && g_sli.limit && sli_near(g_sli_cand.x, g_sli_cand.y, g_sli_aa.ax, g_sli_aa.ay);
+    return g_sli.hits && (g_sli.limit ? sli_near(g_sli_cand.x, g_sli_cand.y, g_sli_aa.ax, g_sli_aa.ay) :
+                                        g_sli_aa.kx && sli_near(g_sli_cand.x, g_sli_cand.y, g_sli_aa.kx, g_sli_aa.ky));
+}
+
+/* The sign's limit seldom changes, and a read of the whole picture with its colour is the dear part (nbt_decoder,
+ * sn_readback_surface). So between two of them only the brightness is looked at: the digits of the shown sign against
+ * those of the last read. The same: it still stands. Not the same: a full read at once. One every SLI_AA_FULL_MS anyhow */
+static struct { int valid, changed, w, h, x0, y0, n, m; long long full_at; uint8_t px[64 * 64]; } g_sli_watch;
+
+/* after each full read: the digits kept if it read the shown limit where that stands */
+static void sli_watch_full(const uint8_t* yp, int ystride, int h, int speed, long long now)
+{
+    const int* g = g_sli_aa.geo;
+    g_sli_watch.changed = 0;
+    g_sli_watch.full_at = now;
+    g_sli_watch.w = ystride;
+    g_sli_watch.h = h;
+    g_sli_watch.n = g[4] * 13 / 10 < 64 ? g[4] * 13 / 10 : 64;   /* a box inside the white disc */
+    g_sli_watch.m = g[5] * 13 / 10 < 64 ? g[5] * 13 / 10 : 64;
+    g_sli_watch.x0 = g[0] - g_sli_watch.n / 2;
+    g_sli_watch.y0 = g[1] - g_sli_watch.m / 2;
+    g_sli_watch.valid = speed > 0 && speed == g_sli.limit && sli_near(g[0], g[1], g_sli_aa.ax, g_sli_aa.ay) &&
+                        g_sli_watch.n > 8 && g_sli_watch.m > 8 && g_sli_watch.x0 >= 0 && g_sli_watch.y0 >= 0 &&
+                        g_sli_watch.x0 + g_sli_watch.n <= ystride && g_sli_watch.y0 + g_sli_watch.m <= h;
+    for (int y = 0; g_sli_watch.valid && y < g_sli_watch.m; ++y)
+        memcpy(g_sli_watch.px + y * g_sli_watch.n, yp + (size_t)(g_sli_watch.y0 + y) * ystride + g_sli_watch.x0,
+               (size_t)g_sli_watch.n);
+}
+
+/* the rows from the top a look needs (even), 0: this one is a full read */
+static int sli_watch_due(long long now)
+{
+    if (!g_sli_watch.valid || g_sli_watch.changed || !g_sli.limit || g_sli.hits || now - g_sli_watch.full_at >= SLI_AA_FULL_MS)
+        return 0;
+    return (g_sli_watch.y0 + g_sli_watch.m + 1) & ~1;
+}
+
+static void sli_watch_look(const uint8_t* yp, int ystride, int h, long long now)
+{
+    const int same = ystride == g_sli_watch.w && h == g_sli_watch.h;   /* else another picture size: a full read */
+    int off = same ? 0 : g_sli_watch.n * g_sli_watch.m;
+    for (int y = 0; same && y < g_sli_watch.m; ++y)
+        for (int x = 0; x < g_sli_watch.n; ++x)
+            off += abs(yp[(size_t)(g_sli_watch.y0 + y) * ystride + g_sli_watch.x0 + x] - g_sli_watch.px[y * g_sli_watch.n + x]) > 40;
+    if (off * 100 > g_sli_watch.n * g_sli_watch.m * 2) {
+        g_sli_watch.changed = 1;
+        return;
+    }
+    g_sli.seen = now;
+    sli_write_state(g_sli.limit, 0);
 }
 
 static void sli_track_aa(int speed, int still, long long now)
@@ -1072,7 +1125,8 @@ static void sli_track_aa(int speed, int still, long long now)
         g_sli.limit = g_sli_aa.ax = g_sli_aa.ay = 0;
     if (g_sli.hits && now - g_sli_cand.at > SLI_AA_CAND_MS)
         g_sli.cand = g_sli.hits = 0;
-    const int there = speed > 0 && g_sli.limit && sli_near(x, y, g_sli_aa.ax, g_sli_aa.ay);
+    const int there = speed > 0 && (g_sli.limit ? sli_near(x, y, g_sli_aa.ax, g_sli_aa.ay) :
+                                    g_sli_aa.kx && sli_near(x, y, g_sli_aa.kx, g_sli_aa.ky) && abs(g_sli_aa.geo[3] - g_sli_aa.kr) <= 1);
     if (there && speed == g_sli.limit) {
         g_sli.seen = now;
         g_sli.cand = g_sli.hits = 0;
@@ -1093,6 +1147,9 @@ static void sli_track_aa(int speed, int still, long long now)
             g_sli_aa.ax = x;
             g_sli_aa.ay = y;
             memcpy(g_sli_aa.ageo, g_sli_aa.geo, sizeof(g_sli_aa.ageo));
+            g_sli_aa.kx = x;
+            g_sli_aa.ky = y;
+            g_sli_aa.kr = g_sli_aa.geo[3];
             g_sli.cand = g_sli.hits = 0;
         }
     }
@@ -1112,6 +1169,7 @@ static void sli_reset(int on)
     memset(&g_sli, 0, sizeof(g_sli));
     memset(&g_sli_aa, 0, sizeof(g_sli_aa));
     memset(&g_sli_cand, 0, sizeof(g_sli_cand));
+    memset(&g_sli_watch, 0, sizeof(g_sli_watch));
     g_sli_aa.on = on;
     unlink(SLI_OUT_FILE);
 }
