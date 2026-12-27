@@ -37,14 +37,17 @@ static const int kSliSin16[16] = {
 };
 
 /* Android Auto (Google Maps or Waze; the picture does not say which). Neither sends its limit in the guidance data, so
- * it is read off the map as Waze's on CarPlay, but the sign can be anywhere: the whole picture is searched, and what
- * the map draws (cameras with a limit, red labels) must not pass for it. The app's sign stands still on the screen and
+ * it is read off the map as Waze's on CarPlay, but in the lower half, beside the speed: both apps have it there (phone
+ * 2026-12-27), left or right. The upper half has Waze's "Reduced speed" card with the NEXT limit on a sign of its own,
+ * standing still for as long as the card is up: 40 was shown on a road of 70. What the map draws (cameras with a
+ * limit, red labels) must not pass for it either. The app's sign stands still on the screen and
  * the map moves under it, so a limit counts only when read at the same place again (sli_track_aa), and the place it was
  * found at wins from then on. The usual sign only: the pulse and the alerts are Waze's on CarPlay (sli_detect_alert,
  * sli_detect_card) and would be guesses here. on: an Android Auto picture; x, y: where the last read found a sign;
- * ax, ay: where the shown one stands (0: none shown) */
+ * ax, ay: where the shown one stands (0: none shown); geo, ageo: the measures of both (centre, outer and inner radii);
+ * known: the shown one is looked at where it stands, whatever touches its ring */
 enum { SLI_AA_NEAR = 4, SLI_AA_NEW = 3, SLI_AA_NEW_MS = 2800, SLI_AA_CHANGE = 2, SLI_AA_CAND_MS = 2500, SLI_AA_HOLD_MS = 6000 };
-static struct { int on, x, y, ax, ay; } g_sli_aa;
+static struct { int on, x, y, ax, ay, geo[6], ageo[6], known; } g_sli_aa;
 
 static int sli_is_valid_speed(int v)
 {   /* 140 stays: Poland's and Bulgaria's motorways */
@@ -299,7 +302,8 @@ static int sli_read_circle(const uint8_t* yp, int ystride, const uint8_t* up, co
                 ++outer_red;
         }
     }
-    if (red_hits < 11 || outer_red > 5)
+    /* red traffic on the road under the shown sign runs into its ring (Waze, phone 2026-12-27) */
+    if (red_hits < 11 || outer_red > (g_sli_aa.known ? 12 : 5))
         return 0;
 
     /* 2. Inspect actual inner white disc (<= 0.85 * (irx, iry)): white background + dark ink only,
@@ -376,6 +380,27 @@ static int sli_read_circle(const uint8_t* yp, int ystride, const uint8_t* up, co
             }
             mask[y - dy0][x - ix0] = 1;
             ++col_hits[x - ix0];
+        }
+    }
+
+    /* Google Maps' ring is 2 px thin: measured 1 px large inside, its darkest pixels pass for ink above or below the
+     * digits (70 was missed so, phone 2026-12-27). The digits stand in one band of rows: only the tallest is kept */
+    if (g_sli_aa.on) {
+        int best0 = 0, best_n = 0, n = 0;
+        for (int y = 0; y < band_h; ++y) {
+            n = memchr(mask[y], 1, (size_t)span_w) ? n + 1 : 0;
+            if (n > best_n) {
+                best_n = n;
+                best0 = y - n + 1;
+            }
+        }
+        for (int y = 0; y < band_h; ++y) {
+            if (y >= best0 && y < best0 + best_n)
+                continue;
+            for (int x = 0; x < span_w; ++x) {
+                col_hits[x] -= mask[y][x];
+                mask[y][x] = 0;
+            }
         }
     }
 
@@ -793,7 +818,7 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
     int best_speed = 0, best_conf = 0, best_cx = 0, best_cy = 0, best_ry = 0;
     int tried[32][4], ntried = 0;
     const int y1_pct = g_sli_aa.on ? 100 : sli_y1_pct;
-    const int y_min = 24, y_max = act_h * y1_pct / 100 < act_h - 8 ? act_h * y1_pct / 100 : act_h - 8;
+    const int y_min = g_sli_aa.on ? act_h / 2 : 24, y_max = act_h * y1_pct / 100 < act_h - 8 ? act_h * y1_pct / 100 : act_h - 8;
     const int x_min = w * sli_x0_pct / 100 > 12 ? w * sli_x0_pct / 100 : 12, x_max = w - 12;
 
     for (int y = y_min; y < y_max; y += 2) {
@@ -924,10 +949,27 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
                 best_cx = cx;
                 best_cy = cy;
                 best_ry = ry;
+                const int geo[6] = { cx, cy, rx, ry, irx, iry };
+                memcpy(g_sli_aa.geo, geo, sizeof(geo));
             }
         }
     }
     if (g_sli_aa.on) {
+        /* nothing read where the shown sign stands: looked at there with its own measures */
+        if (g_sli_aa.ax && g_sli_aa.ageo[2] && !(best_speed && sli_near(best_cx, best_cy, g_sli_aa.ax, g_sli_aa.ay))) {
+            const int* g = g_sli_aa.ageo;
+            int conf = 0;
+            g_sli_aa.known = 1;
+            const int sp = sli_read_circle(yp, ystride, up, vp, uvstride, w, act_h, g[0], g[1], g[2], g[3], g[4], g[5],
+                                           x_aspect_q8, &conf);
+            g_sli_aa.known = 0;
+            if (sp > 0) {
+                best_speed = sp;
+                best_cx = g[0];
+                best_cy = g[1];
+                memcpy(g_sli_aa.geo, g_sli_aa.ageo, sizeof(g_sli_aa.geo));
+            }
+        }
         g_sli_aa.x = best_cx;
         g_sli_aa.y = best_cy;
         return best_speed;
@@ -1050,6 +1092,7 @@ static void sli_track_aa(int speed, int still, long long now)
             g_sli.seen = now;
             g_sli_aa.ax = x;
             g_sli_aa.ay = y;
+            memcpy(g_sli_aa.ageo, g_sli_aa.geo, sizeof(g_sli_aa.ageo));
             g_sli.cand = g_sli.hits = 0;
         }
     }

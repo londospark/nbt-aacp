@@ -1,6 +1,6 @@
 /* Host test of nbt_sli.h: CarPlay Waze speed limit sign detection, condensed/wide digits,
  * split800 square-pixel aspect, single-digit 5, 90 vs 10, 130 vs 110/35/30, and sli_track confirmation; Android Auto's
- * whole picture and its rules (sli_track_aa).
+ * lower half of the picture and its rules (sli_track_aa).
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Valentin Radu
  *
@@ -398,8 +398,8 @@ static void test_pulse(void)
     check("pulse: a disc top right read (the map)", run_pulse(1100, 90, 40, "50", 17, 34, 3, 0) == 50);
 }
 
-/* Android Auto: the sign anywhere in the picture (Google Maps and Waze have it low beside the speed), no pulse, no
- * alert; the one at the shown sign's place before another */
+/* Android Auto: the sign in the lower half (Google Maps and Waze have it there beside the speed), no pulse, no alert;
+ * the next limit on Waze's "Reduced speed" card at the top is not the limit; the one at the shown sign's place before another */
 static void test_android_picture(void)
 {
     static const uint8_t kNight[3] = { 36, 47, 62 }, kDay[3] = { 238, 238, 232 }, kRed[3] = { 217, 48, 37 };
@@ -427,6 +427,8 @@ static void test_android_picture(void)
     check("android: at the picture's edge", run_sign(1280, 480, 1255, 448, 22, 22, 4, 2, kDay, kRed, 0, "40", 10, 18, 2, 256) == 40);
     check("android: stretched 800 x 480, low on the left",
           run_sign(800, 480, 120, 420, 16, 26, 4, 0, kDay, kRed, 0, "60", 7, 19, 2, 410) == 60);
+    check("android: not the next limit on a card at the top (Waze)",
+          run_sign(1280, 480, 461, 48, 24, 24, 4, 2, kNight, kRed, 0, "40", 11, 19, 2, 256) == 0);
     check("android: no pulse", run_pulse(1100, 90, 40, "50", 17, 34, 3, 0) == 0);
 
     /* two signs, the better drawn one on the map: read alone it wins, but not over the shown sign's place */
@@ -434,8 +436,8 @@ static void test_android_picture(void)
     uint8_t* a = (uint8_t*)malloc((size_t)w * h * 3), *b = (uint8_t*)malloc((size_t)w * h * 3);
     struct yuv_frame f = frame_alloc(w, h);
     draw_sign(a, w, h, 180, 420, 24, 24, 4, 2, kDay, kRed, 0, "30", 11, 19, 2);
-    draw_sign(b, w, h, 700, 200, 30, 30, 5, 2, kDay, kRed, 0, "70", 14, 24, 3);
-    for (int y = 160; y < 240; ++y)
+    draw_sign(b, w, h, 700, 300, 30, 30, 5, 2, kDay, kRed, 0, "70", 14, 24, 3);
+    for (int y = 260; y < 340; ++y)
         memcpy(a + ((size_t)y * w + 660) * 3, b + ((size_t)y * w + 660) * 3, 80 * 3);
     rgb_to_yuv420(a, &f);
     int alert = 1;
@@ -444,8 +446,40 @@ static void test_android_picture(void)
     check("android: the shown sign's place first",
           sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 30 && alert == 0);
     g_sli_aa.ax = 700;
-    g_sli_aa.ay = 200;
+    g_sli_aa.ay = 300;
     check("android: ... wherever that is", sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 70);
+
+    /* red traffic under the ring: read where the sign is shown, not taken for a new one */
+    for (int y = 380; y < 460; ++y)
+        for (int x = 170 + (y - 380) / 2; x < 192 + (y - 380) / 2; ++x) {
+            const int dx = x - 180, dy = y - 420;
+            if (dx * dx + dy * dy > 25 * 25)
+                memcpy(a + ((size_t)y * w + x) * 3, kRed, 3);
+        }
+    for (int y = 260; y < 340; ++y)
+        for (int x = 660; x < 740; ++x)
+            memcpy(a + ((size_t)y * w + x) * 3, kDay, 3);
+    rgb_to_yuv420(a, &f);
+    sli_reset(1);
+    check("android: red traffic touches the ring, no sign known",
+          sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 0);
+    static const int kGeo[6] = { 180, 420, 24, 24, 20, 20 };
+    memcpy(g_sli_aa.ageo, kGeo, sizeof(kGeo));
+    g_sli_aa.ax = 180;
+    g_sli_aa.ay = 420;
+    check("android: ... the shown one is still read",
+          sli_analyze_yuv_aspect(f.y, w, f.u, f.v, w / 2, w, h, 256, &alert) == 30 && g_sli_aa.x == 180);
+
+    /* Google Maps' 70: ring pixels above the digits, inside the measured disc (the inner radius 2 px too large) */
+    draw_sign(b, w, h, 445, 441, 19, 19, 2, 2, kDay, kRed, 0, "70", 10, 15, 2);
+    static const uint8_t kDark[3] = { 60, 20, 20 };
+    for (int x = 440; x < 450; ++x)
+        memcpy(b + ((size_t)425 * w + x) * 3, kDark, 3);
+    rgb_to_yuv420(b, &f);
+    int conf = 0;
+    sli_reset(1);
+    check("android: dark ring pixels above the digits are not theirs",
+          sli_read_circle(f.y, w, f.u, f.v, w / 2, w, h, 445, 441, 19, 19, 17, 18, 256, &conf) == 70);
     frame_free(&f);
     free(a);
     free(b);

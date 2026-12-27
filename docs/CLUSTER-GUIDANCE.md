@@ -221,8 +221,13 @@ at 175,88 r 16, the picture as it comes).
 
 Android Auto (2026-12-27, not car-tested): the phone's guidance data has no limit (Google Maps, Waze), so with the same
 setting the sign is read off its map, whichever of the two draws it, while the phone guides (`status=1` or `3`, session
-`kind=android`). The number is shown as it is on the sign, mph or km/h. The app's sign can be anywhere, so the whole picture is
-searched, with rules of its own (`sli_track_aa` in `nbt_sli.h`):
+`kind=android`). The number is shown as it is on the sign, mph or km/h. Both apps have it beside
+the speed in the lower half of the picture (Google Maps left, Waze right, moved with the split screen), so only that half is
+searched, with rules of its own (`sli_track_aa` in `nbt_sli.h`). Checked on a phone's real pictures with Google's desktop head
+unit (Google Maps and Waze, 1280x480, day and night, limits 30 to 70):
+
+- Not the upper half: Waze's "Reduced speed" card there has the next limit on a sign of its own, standing still.
+- The shown sign is also looked at where it stands with its own measures: red traffic drawn under it runs into its ring.
 
 - A new sign counts after 3 s at the same place on the screen: a limit the map itself draws (a camera's) moves with the map.
 - Another number at that place counts after two reads, within about 1.5 s.

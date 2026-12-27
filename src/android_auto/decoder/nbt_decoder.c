@@ -2146,7 +2146,8 @@ static void layout_poll(void)
  *   and at once for the one that confirms a new sign (reader.key, sn_gap_ms).
  * Android Auto (2026-12-27): the same reader for the speed limit on Google Maps' or Waze's map, while the phone guides
  * (sn_android_guiding), with the car's decoder by readback alone: the phone is not asked for key frames, so without
- * readback there is no sign. It has rules of its own for what counts (sli_track_aa), as the whole picture is searched.
+ * readback there is no sign. It has rules of its own for what counts (sli_track_aa), as the map has more
+ * red signs than the one.
  * Nothing of it runs or is allocated without decoder.speedlimit. */
 #include "nbt_sli.h"
 enum { SN_STILL_MS = 2000 };   /* Android Auto: a picture that stands is read again this often (sn_post_still) */
