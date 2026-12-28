@@ -12,7 +12,7 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 ### Cluster and head-up display
 
 - **Android Auto: the speed limit on Google Maps' or Waze's map in the cluster and the HUD,** with "Show speed limit" (off by
-  default) and while the phone guides. The phone sends no limit in its guidance data, so it is read off the picture, as Waze's on
+  default). On a 6WA-extended also without a route, small, left of the arrow in the car's own sign column. The phone sends no limit in its guidance data, so it is read off the picture, as Waze's on
   CarPlay. Only the round sign with a red ring, and only while the map is on the screen. When in doubt no sign is shown: a new
   one has to stand at the same place for 3 s: host, and the reader on a phone's real pictures (Google's desktop head unit).
 - **6WA clusters need no option files any more.** The plug-in finds out by itself which one it is (6WA-extended or

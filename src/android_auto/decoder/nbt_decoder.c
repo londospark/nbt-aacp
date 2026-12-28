@@ -2144,8 +2144,8 @@ static void layout_poll(void)
  *   picture carries its SPS / PPS and needs no other); nbt_carplay asks the iPhone for one every 2 s while Waze guides
  *   and the sign is on (SN_SIGN_KEY_MS; before 2026-12-19 one a second whenever the Waze arrows were on, guided or not),
  *   and at once for the one that confirms a new sign (reader.key, sn_gap_ms).
- * Android Auto (2026-12-27): the same reader for the speed limit on Google Maps' or Waze's map, while the phone guides
- * (sn_android_guiding), with the car's decoder by readback alone: the phone is not asked for key frames, so without
+ * Android Auto (2026-12-27): the same reader for the speed limit on Google Maps' or Waze's map, less often without a route
+ * and a sign (sn_android_guiding), with the car's decoder by readback alone: the phone is not asked for key frames, so without
  * readback there is no sign. It has rules of its own for what counts (sli_track_aa), as the map has more
  * red signs than the one.
  * Nothing of it runs or is allocated without decoder.speedlimit. */
@@ -2634,8 +2634,9 @@ static void* sn_thread(void* arg)
         }
         const long long t0 = now_us();
         /* the sign only while Waze guides (its AltScreen card in nav.state): not for Apple or Google Maps, and not
-         * without a route (before: whenever the Waze arrows were on). Android Auto's while the phone guides */
-        const int other = 0, need = sign && (android ? sn_android_guiding() : sn_waze_guiding());
+         * without a route (before: whenever the Waze arrows were on). Android Auto's always: both apps show the limit
+         * without a route too (2026-12-28), and which app is on the screen the phone does not say */
+        const int other = 0, need = sign && (android || sn_waze_guiding());
         if (!need)
             prev_sig.valid = 0;
         int pic = 0, got_chroma = 0;
@@ -2779,7 +2780,8 @@ static void* sn_thread(void* arg)
         }
         g_sn.gap = android ? sn_gap_aa_ms(need && sli_aa_pending(), need && g_sli_watch.changed,
                                           work == SN_WORK_HW && !g_sn.no_watch && sn_have_fast_luma() && g_sli_watch.valid,
-                                          need && g_sli.limit && !g_sli_watch.valid, work == SN_WORK_CPU) :
+                                          need && g_sli.limit && !g_sli_watch.valid, work == SN_WORK_CPU,
+                                          !g_sli.hits && now - g_sli.seen > 20000 && !sn_android_guiding()) :
                    sn_gap_ms(sign && g_sli.hits == 1 && g_sli.cand != g_sli.limit, work == SN_WORK_AU && g_sn.gap,
                              sn_readback_active());   /* still busy: uv and g_sli are the thread's */
         if (!g_sn.gap)

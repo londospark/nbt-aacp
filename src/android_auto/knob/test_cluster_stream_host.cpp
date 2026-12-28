@@ -235,6 +235,10 @@ void buildScript(bool brief) {
     { std::string again = nav(8, 240); again.replace(again.find("status=1"), 8, "status=3");
       step(8, "android: sign 40, status 3", again, "limit=40\nalert=0\n"); }
     step(8, "android: none read", nav(8, 230), "-");
+    // no route: the sign alone, on a plain 6WA only; its area stays 10 s after the last limit
+    step(8, "android: sign 70, no route", "status=2\ntype=0\n", "limit=70\nalert=0\n");
+    step(8, "android: sign 30, no guidance yet", "-", "limit=30\nalert=0\n");
+    step(120, "android: no route, none read", "status=2\ntype=0\n", "-");
     { step(8, "word gone, android", nav(8, 225), "limit=50\nalert=0\n", "-"); }
     { step(8, "word gone", nav(8, 240, "src=screen\n"), "limit=50\nalert=1\n", "-"); g_script.back().state = "state=running kind=carplay\n"; }
     // a destination reached (BMW's view for kArrivedMs), then the next manoeuvre
@@ -249,7 +253,8 @@ void buildScript(bool brief) {
     { step(170, "nav.state no longer written", nav(8, 100)); g_script.back().stale = true; }
     step(8, "written again", nav(8, 90));
     { step(230, "the iDrive navigation draws", nav(8, 80)); g_script.back().foreign = true; }
-    step(8, "the end", nav(11, 500));
+    { step(300, "no route, iDrive's maybe", "status=2\ntype=0\n", "limit=60\nalert=0\n", "both\n"); g_script.back().state = "state=running\nkind=android\n"; }
+    step(8, "the end", nav(11, 500), "-", "-");
 }
 
 // ---- the clock, the files -------------------------------------------------------------------------------------------
@@ -481,6 +486,8 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     bool sawEnd = false;
     // a plain 6WA's near roundabout: BMW's own (its ring's red, fill colour 02) for Waze's picture with the way out,
     // ours (grey arcs, the number in the middle: no red) for one with its exit's number
+    int signLeft = 999, signRight = -999; bool red = false;   // how far a plain 6WA's red disc reaches
+    std::set<std::string> alone;                              // the steps that showed or hid the area: "+..." / "-..."
     std::set<std::string> redPicture, redNumbered, signs;   // signs: the steps in which a plain 6WA drew a red ring (0x0B)
     const unsigned area = !strcmp(s.args[0], "--6wb") || !strcmp(s.name, "6wb-found") ? 0x17 : 0x01;
     while (getline(&line, &cap, f) > 0) {
@@ -493,6 +500,11 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
         if (fkt == 0x21D) {
             ++polys;
             if (d.size() < 6 || d.size() != 6 + 4 * d[5] || (d[4] != 2 && d[4] != 3) || !d[5]) ++badPolys;
+            if (red && label.find("android: sign") == 0)
+                for (size_t i = 6; i + 3 < d.size(); i += 4) {
+                    const int x = (int16_t)(d[i] << 8 | d[i + 1]);
+                    signLeft = std::min(signLeft, x); signRight = std::max(signRight, x);
+                }
             if (label.find("sign") == std::string::npos && label.find("alert") == std::string::npos) ++strayPolys;
             // the seven points of BMW's own arrow in the cluster of a 6WA with a HUD (F34, factory navigation, discussion 69)
             if (d.size() > 1 && (d[1] == 0x05 || d[1] == 0x06) &&
@@ -502,6 +514,8 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
             if (label.find("ring's picture") == 0) redPicture.insert(label);
             if (label.find("ring c") == 0 || label.find("type 34,") == 0) redNumbered.insert(label);
         }
+        if (fkt == 0x21B && d.size() == 3) red = d[2] == 0x0B;
+        if (fkt == 0x204 && inst == 0 && d.size() == 3 && !d[0] && d[1] == 0x01) alone.insert((d[2] ? "+" : "-") + label.substr(0, label.find('\n')));
         if (fkt == 0x21B && d.size() == 3 && d[2] == 0x0B) signs.insert(label.substr(0, label.find('\n')));
         if (fkt == 0x210) ++texts;
         // the guidance area, on the cluster or (a HUD in auto mode leaves the cluster free) its HUD
@@ -520,8 +534,14 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     if (!strcmp(s.name, "6wa")) {
         check(who + ": an Android phone's sign, also with status 3", signs.count("android: sign 50") && signs.count("android: sign 40, status 3"));
         check(who + ": none when nothing is read or without the word", !signs.count("android: none read") && !signs.count("word gone, android"));
+        check(who + ": an Android phone's sign without a route", signs.count("android: sign 70, no route") && signs.count("android: sign 30, no guidance yet"));
+        check(who + ": gone when no limit is read any more", alone.count("-android: no route, none read") == 1);
+        check(who + ": never alone after iDrive's navigation drew", !signs.count("no route, iDrive's maybe") && !alone.count("+no route, iDrive's maybe"));
+        check(who + ": the sign in the car's own sign column (x 1..53)", signLeft >= 1 && signRight <= 53);
         check(who + ": none with CarPlay's own guidance", !signs.count("the phone's own guidance: no sign"));
     }
+    if (!strcmp(s.name, "6wa-hud05") || !strncmp(s.name, "6wb", 3))
+        check(who + ": nothing alone without a route", !alone.count("+android: sign 70, no route") && !signs.count("android: sign 70, no route"));
     if (shapes && (!strcmp(s.name, "6wa") || !strcmp(s.name, "6wa-hud05"))) {
         check(who + ": near, a roundabout's picture with the way out is BMW's, for each of the three ways", redPicture.size() == 3);
         check(who + ": near, a roundabout with its exit's number stays our ring", redNumbered.empty());

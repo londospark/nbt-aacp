@@ -214,14 +214,17 @@ after recalculations). On CarPlay Waze's only, never for Apple Maps or Google Ma
 picture 0x18 / 0x19 after the shield; on a 6WA as filled polygons after the picture in its buffers. In the HUD: on a
 6WB's as filled polygons after the arrow on its plane, the sign left of the arrow's box and the alert under it (x 9..45,
 y 34..98 of 176 x 116); with `hud-6wa-05` at 18,49 and 102,49; on the colour HUD at the bottom left (ring and triangle
-colour 0x02, digits 0x04). A 6WA drawing into 0x09 / 0x0A has the sign at 168,96 (radius 28, 64 sides: a
+colour 0x02, digits 0x04). A 6WA drawing into 0x09 / 0x0A has the sign at 27,96 in the car's own sign column (radius 20,
+2026-12-28; until then at 168,96 with radius 28: a
 white disc, a red ring 0x0B, black digits 0x0A) and the alert above it at 168,49 (radius 28), the picture moved 13 right
 and drawn at 80 % (the owner's values from the Cluster page, 2026-12-21; until then the sign at 175,34 r 25, the alert
 at 175,88 r 16, the picture as it comes).
 
-Android Auto (2026-12-27, not car-tested): the phone's guidance data has no limit (Google Maps, Waze), so with the same
-setting the sign is read off its map, whichever of the two draws it, while the phone guides (`status=1` or `3`, session
-`kind=android`). The number is shown as it is on the sign, mph or km/h. Both apps have it beside
+Android Auto (2026-12-27; driven with for a day on 2026-12-28, before the changes of that day): the phone's guidance data has no limit (Google Maps, Waze), so with the same
+setting the sign is read off its map, whichever of the two draws it (session `kind=android`). On a plain 6WA (not on a HUD)
+it also shows alone, without a route, as long as a limit is read and 10 s more; not for half an hour after iDrive's own
+navigation drew, whose route may still run. Without a route and a sign the map is read every 2 s only. Elsewhere it shows
+while the phone guides (`status=1` or `3`). The number is shown as it is on the sign, mph or km/h. Both apps have it beside
 the speed in the lower half of the picture (Google Maps left, Waze right, moved with the split screen), so only that half is
 searched, with rules of its own (`sli_track_aa` in `nbt_sli.h`). Checked on a phone's real pictures with Google's desktop head
 unit (Google Maps and Waze, 1280x480, day and night, limits 30 to 70):
@@ -230,9 +233,9 @@ unit (Google Maps and Waze, 1280x480, day and night, limits 30 to 70):
 - The shown sign is also looked at where it stands with its own measures: red traffic drawn under it runs into its ring.
 
 - A new sign counts after 3 s at the same place on the screen: a limit the map itself draws (a camera's) moves with the map.
-- Another number at that place counts after two reads, 0.7 s on average and 1 s at most (simulated with the car's copying
+- Another number at that place counts after two reads, 0.4 s on average and 0.6 s at most (simulated with the car's copying
   times). So does the first one back at that place after a gap (a roundabout, a road without a limit).
-- Between full reads only the brightness of the shown digits is looked at, every 0.7 s; a full read follows at once when they
+- Between full reads only the brightness of the shown digits is looked at, every 0.4 s; a full read follows at once when they
   changed, and every 15 s anyhow. Without that look (it failed once: the log says so) a full read every second or so.
 - Of two signs the larger is the app's: Waze draws a camera's limit on its map as a smaller one.
 - 6 s after its last read it goes. While the map stands still the phone sends no pictures: the last one is read again, which

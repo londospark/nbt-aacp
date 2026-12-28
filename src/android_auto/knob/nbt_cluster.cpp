@@ -176,8 +176,10 @@ const char* const kTuneFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-6wa
 const char* const kLayoutFile = "/fs/ram3/nbt-cluster-layout";
 const char* const kDemoFile = "/fs/ram3/nbt-cluster-demo";
 struct Tune6wa { double dx, dy, scale, signX, signY, signR, alertX, alertY, alertR; unsigned version; std::string text; };
-// owner 2026-12-21 (tuned on the Cluster page): the picture 13 right and 80 %, the sign under the alert, both radius 28
-const Tune6wa kTuneDefault = { 13, 0, 0.8, 168, 96, 28, 168, 49, 28, 0, "" };
+// owner 2026-12-21 (tuned on the Cluster page): the picture 13 right and 80 %, the alert at 168,49 with radius 28. The
+// sign in the car's own sign column (x 1..53, its lower place), left of the arrows, and small (londospark 2026-12-28,
+// after a day's drive; before: under the alert at 168,96 with radius 28)
+const Tune6wa kTuneDefault = { 13, 0, 0.8, 27, 96, 20, 168, 49, 28, 0, "" };
 Tune6wa g_tune = kTuneDefault;
 bool g_tuneXf = false;   // polyline(): the tune's move and scale (our and BMW's drawing in a plain 6WA's area, not the badges)
 double g_tuneExtra = 1;  // ... times this: a sharp turn's near view at 95 % (owner 2026-12-19: a little big)
@@ -1190,6 +1192,24 @@ bool stateSays(const char* what) {
     return strstr(buf, what) != 0;
 }
 bool aaRunning() { return stateSays("state=running"); }
+// The sign without a route (londospark 2026-12-28): Google Maps and Waze show the limit on Android Auto's map all the time,
+// so a plain 6WA's own picture shows it alone. Not on a head-up display (the 6WA picture there is for guidance), and not
+// for half an hour after iDrive's navigation drew: its route may still run, quiet on a long road, and this would switch
+// its arrows off (as guidanceOver). Kept 10 s after the last limit, so that the area does not come and go with it
+bool signAlone(bool plain, long long t, Nav& n) {
+    static long long last = 0;
+    if (!plain || !(speedWhere() & kSpeedCluster) || !stateSays("kind=android") || guidanceOnHud() || cdetect::besideHud(place6wa()) ||
+        access(k6waHud05Flag, F_OK) == 0 || (g_bmwUntil && t - g_bmwUntil < 30 * 60000LL)) { last = 0; return false; }
+    Nav s = Nav();
+    s.unit = s.speedLimit = s.exitNo = 0; s.angle = 0; s.hasAngle = s.screen = s.alert = false;   // as readNav
+    s.type = s.type2 = -1; s.dist = -1; s.status = 1; s.mtime = (long)time(0);
+    readSpeed(s);
+    if (s.speedLimit && !last) printf("%9.3f [cluster] no route: the speed sign %d alone\n", t / 1000.0, s.speedLimit);
+    if (s.speedLimit) last = t;
+    if (!last || t - last > 10000) return false;
+    n = s;
+    return true;
+}
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
 }
@@ -1578,15 +1598,22 @@ void badges(BadgePlace at, int limit, bool alert) {
         g_tuneXf = false;
         if (alert && g_tune.alertR > 0) vectorAlert(g_tune.alertX, g_tune.alertY, g_tune.alertR, false, k6waRed, k6waBlack, k6waWhite);
         if (limit > 0 && g_tune.signR > 0) {
-            const double cx = g_tune.signX, cy = g_tune.signY, r = g_tune.signR + 3.5;   // the outline: 3.5 px of black (owner: 2.5 a little thin)
-            colour(g_inst, k6waBlack);
-            for (int k = 0; k < 2; ++k) {
+            // the outline (3.5 px of black, owner: 2.5 a little thin) only where the alert may lie under it. Three full
+            // discs, each over the last, and the digits: every command takes 15 ms, and a new limit shows after the last
+            // (2026-12-28: before, two halves of each and a ring of its own, 6 to 8 commands more)
+            const double cx = g_tune.signX, cy = g_tune.signY, r = g_tune.signR;
+            const bool over = alert && g_tune.alertR > 0 && hypot(cx - g_tune.alertX, cy - g_tune.alertY) < r + 3.5 + g_tune.alertR * 1.3;
+            const double rs[3] = { r + 3.5, r, r - (r * 0.19 > 2 ? r * 0.19 : 2) };
+            const uint8_t cs[3] = { k6waBlack, k6waRed, k6waWhite };
+            for (int k = over ? 0 : 1; k < 3; ++k) {
+                colour(g_inst, cs[k]);
                 carrow::Shape h; h.type = 3;
-                h.p.push_back(carrow::mk(cx, cy));
-                for (int i = 0; i <= 32; ++i) h.p.push_back(carrow::at(carrow::mk(cx, cy), (k * 32 + i) * 180.0 / 32, r));
+                for (int i = 0; i < 48; ++i) h.p.push_back(carrow::at(carrow::mk(cx, cy), i * 360.0 / 48, rs[k]));
                 polyline(h);
             }
-            vectorSign(cx, cy, g_tune.signR, limit, false, k6waRed, k6waBlack, k6waWhite, 32, 0.19);   // 64 sides (owner)
+            colour(g_inst, k6waBlack);
+            char num[8]; snprintf(num, sizeof(num), "%d", limit);
+            vectorNumber(num, cx, cy, r * (strlen(num) >= 3 ? 0.58 : 0.78), strlen(num) >= 3 ? 1.9 : 2.1);
         }
         g_tuneXf = xf;
     } else if (at == kOnMirror) {
@@ -2279,8 +2306,10 @@ int main(int argc, char** argv) {
             n.road = ((t - t0) / 20000) % 2 ? "B 40 Fulda" : "A 66 Frankfurt";   // shield changes every 20 s
             n.lanes = "1o,1o,3h,3h"; n.speedLimit = 50;
         } else haveNav = readNav(n);
-        const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
+        bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
+        if (!demo && !liveDemo && !(fresh && (n.status == 1 || n.status == 3)) &&
+            signAlone(g_6wa && !colourHud && !g_small6wa, t, n)) haveNav = fresh = true;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || liveDemo || aaRunning()) &&
                           access(kNavOff, F_OK) != 0;
