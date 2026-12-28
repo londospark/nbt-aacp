@@ -233,9 +233,9 @@ unit (Google Maps and Waze, 1280x480, day and night, limits 30 to 70):
 - The shown sign is also looked at where it stands with its own measures: red traffic drawn under it runs into its ring.
 
 - A new sign counts after 3 s at the same place on the screen: a limit the map itself draws (a camera's) moves with the map.
-- Another number at that place counts after two reads, 0.4 s on average and 0.6 s at most (simulated with the car's copying
+- Another number at that place counts after two reads, 0.4 s on average and 0.5 s at most (simulated with the car's copying
   times). So does the first one back at that place after a gap (a roundabout, a road without a limit).
-- Between full reads only the brightness of the shown digits is looked at, every 0.4 s; a full read follows at once when they
+- Between full reads only the brightness of the shown digits is looked at, every 0.25 to 0.7 s, by how long the car's copy takes; a full read follows at once when they
   changed, and every 15 s anyhow. Without that look (it failed once: the log says so) a full read every second or so.
 - Of two signs the larger is the app's: Waze draws a camera's limit on its map as a smaller one.
 - 6 s after its last read it goes. While the map stands still the phone sends no pictures: the last one is read again, which

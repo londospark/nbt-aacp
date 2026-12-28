@@ -2595,6 +2595,7 @@ static void* sn_thread(void* arg)
     memset(&rb_st, 0, sizeof(rb_st));
     long long seen = 0, written = 0, saved = -30000, since = now_ms(), sum_us = 0, max_us = 0, bytes = 0, max_bytes = 0;
     long long cpu_since = 0, first = 0, last_sli_ms = 0, prev_full_sn_ms = 0;
+    int look_ms = 60;   /* the last look at the shown sign's brightness took this long (sn_gap_aa_ms) */
     for (;;) {
         pthread_mutex_lock(&g_sn.lock);
         while (!g_sn.busy)
@@ -2647,8 +2648,10 @@ static void* sn_thread(void* arg)
                 const int look = android && g_sli_aa.on && !g_sn.no_watch && sn_have_fast_luma() ? sli_watch_due(now_ms()) : 0;
                 const int want_full = sign && !look;
                 pic = sn_readback_surface(rb_surf, rb_w, rb_h, want_full, look, &got_chroma, &rb_st);
-                if (pic && look)
+                if (pic && look) {
+                    look_ms = (int)((now_us() - t0) / 1000) + 1;
                     sli_watch_look(g_sn.y, g_sn.w, g_sn.h, now_ms());
+                }
             } else {
                 sn_hw_release_taken();
             }
@@ -2779,7 +2782,7 @@ static void* sn_thread(void* arg)
             sn_rb_stats_reset_window(&rb_st);
         }
         g_sn.gap = android ? sn_gap_aa_ms(need && sli_aa_pending(), need && g_sli_watch.changed,
-                                          work == SN_WORK_HW && !g_sn.no_watch && sn_have_fast_luma() && g_sli_watch.valid,
+                                          work == SN_WORK_HW && !g_sn.no_watch && sn_have_fast_luma() && g_sli_watch.valid ? look_ms : 0,
                                           need && g_sli.limit && !g_sli_watch.valid, work == SN_WORK_CPU,
                                           !g_sli.hits && now - g_sli.seen > 20000 && !sn_android_guiding()) :
                    sn_gap_ms(sign && g_sli.hits == 1 && g_sli.cand != g_sli.limit, work == SN_WORK_AU && g_sn.gap,
