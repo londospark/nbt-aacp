@@ -1112,6 +1112,7 @@ static void sli_watch_look(const uint8_t* yp, int ystride, int h, long long now)
             off += abs(yp[(size_t)(g_sli_watch.y0 + y) * ystride + g_sli_watch.x0 + x] - g_sli_watch.px[y * g_sli_watch.n + x]) > 40;
     if (off * 100 > g_sli_watch.n * g_sli_watch.m * 2) {
         g_sli_watch.changed = 1;
+        say("speed limit sign: %d changed on the map", g_sli.limit);   /* to "read at" below: how long a change takes */
         return;
     }
     g_sli.seen = now;
