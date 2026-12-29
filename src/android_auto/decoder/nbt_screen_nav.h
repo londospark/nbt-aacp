@@ -63,10 +63,10 @@ static int sn_gap_ms(int pending, int ask, int readback)
  * seventh of the time at most, whatever the car's copy costs; 250 to 700 ms. Always 700 was seen as late in the car,
  * 2026-12-28), and a full read
  * follows at once when the digits changed, again to confirm it (pending: sli_aa_pending), and sooner while the shown
- * sign is not found (lost). cheap: pictures from the CPU. idle: no route and no sign for a while (music, a menu): seldom */
-static int sn_gap_aa_ms(int pending, int changed, int watch, int lost, int cheap, int idle)
+ * sign is not found (lost). cheap: pictures from the CPU. */
+static int sn_gap_aa_ms(int pending, int changed, int watch, int lost, int cheap)
 {
-    return changed ? 50 : pending ? 100 : watch ? (watch * 6 < 250 ? 250 : watch * 6 > 700 ? 700 : watch * 6) : lost || cheap ? 500 : idle ? 2000 : 1000;
+    return changed ? 50 : pending ? 100 : watch ? (watch * 6 < 250 ? 250 : watch * 6 > 700 ? 700 : watch * 6) : lost || cheap ? 500 : 1000;
 }
 
 /* A card that stands still while the car drives on is no guidance any more (car 2026-12-15: Waze hung on the iPhone, its

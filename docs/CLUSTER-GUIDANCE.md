@@ -216,15 +216,15 @@ picture 0x18 / 0x19 after the shield; on a 6WA as filled polygons after the pict
 y 34..98 of 176 x 116); with `hud-6wa-05` at 18,49 and 102,49; on the colour HUD at the bottom left (ring and triangle
 colour 0x02, digits 0x04). A 6WA drawing into 0x09 / 0x0A has the sign at 27,96 in the car's own sign column (radius 20,
 2026-12-28; until then at 168,96 with radius 28: a
-white disc, a red ring 0x0B, black digits 0x0A) and the alert above it at 168,49 (radius 28), the picture moved 13 right
+white disc, a red ring 0x0B, black digits 0x0A; with the headlights on, `/fs/ram3/nbt-aa-headlights`, ring and digits 0x04
+on a black disc, since 2026-12-29: the cluster itself shows 0x04 amber at night and white by day; seen in the car the same day, amber in Sport too) and the alert above it at 168,49 (radius 28), the picture moved 13 right
 and drawn at 80 % (the owner's values from the Cluster page, 2026-12-21; until then the sign at 175,34 r 25, the alert
 at 175,88 r 16, the picture as it comes).
 
 Android Auto (2026-12-27; driven with for a day on 2026-12-28, before the changes of that day): the phone's guidance data has no limit (Google Maps, Waze), so with the same
-setting the sign is read off its map, whichever of the two draws it (session `kind=android`). On a plain 6WA (not on a HUD)
-it also shows alone, without a route, as long as a limit is read and 10 s more; not for half an hour after iDrive's own
-navigation drew, whose route may still run. Without a route and a sign the map is read every 2 s only. Elsewhere it shows
-while the phone guides (`status=1` or `3`). The number is shown as it is on the sign, mph or km/h. Both apps have it beside
+setting the sign is read off its map, whichever of the two draws it (session `kind=android`), while the phone guides (`status=1` or `3`). For a day
+(2026-12-28) a plain 6WA showed it without a route too; taken out again on 2026-12-29, as the whole guidance area came up
+for it. The number is shown as it is on the sign, mph or km/h. Both apps have it beside
 the speed in the lower half of the picture (Google Maps left, Waze right, moved with the split screen), so only that half is
 searched, with rules of its own (`sli_track_aa` in `nbt_sli.h`). Checked on a phone's real pictures with Google's desktop head
 unit (Google Maps and Waze, 1280x480, day and night, limits 30 to 70):

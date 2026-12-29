@@ -33,6 +33,7 @@
 #include "cluster_detect.hpp"
 #include "gv_shapes.hpp"
 #include "cluster_scene.hpp"
+#include "../day_night.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <math.h>
@@ -96,6 +97,10 @@ const ClusterLayout kF15Hud = { 0x01, 0x10, 0x0D, 0x04, 0x05, 0x0C, 0x13, 0x08, 
 const unsigned k6waWideA = 0x09, k6waWideB = 0x0A, k6waWideBar = 0x16, k6waStreet = 0x02;
 const int k6waStreetCols = 18;
 const uint8_t k6waWhite = 0x04, k6waBlack = 0x0A, k6waRed = 0x0B;
+// the headlights are on (the main loop reads them every second): a plain 6WA's speed sign as ring and number on black, in
+// k6waWhite, which the KOMBI itself shows amber then, as its dials and the arrow (docs/images/cluster-night.jpg). As by
+// day its white disc would be an amber one (londospark 2026-12-29)
+bool g_lightsOn = false;
 bool g_plain6wa = false;  // a 6WA with the plain layout (k6wa): BMW's pictures as made for its wide area 0x09 / 0x0A
 bool g_wide6wa = false;   // ... drawn into that area (else into 0x05 / 0x06: scaled for the HUD, unscaled with cdetect::besideHud)
 bool g_small6wa = false;  // ... a 6WB forced to 6WA (cdetect::has17): BMW draws into 0x05 / 0x06 there, unscaled
@@ -1192,24 +1197,6 @@ bool stateSays(const char* what) {
     return strstr(buf, what) != 0;
 }
 bool aaRunning() { return stateSays("state=running"); }
-// The sign without a route (londospark 2026-12-28): Google Maps and Waze show the limit on Android Auto's map all the time,
-// so a plain 6WA's own picture shows it alone. Not on a head-up display (the 6WA picture there is for guidance), and not
-// for half an hour after iDrive's navigation drew: its route may still run, quiet on a long road, and this would switch
-// its arrows off (as guidanceOver). Kept 10 s after the last limit, so that the area does not come and go with it
-bool signAlone(bool plain, long long t, Nav& n) {
-    static long long last = 0;
-    if (!plain || !(speedWhere() & kSpeedCluster) || !stateSays("kind=android") || guidanceOnHud() || cdetect::besideHud(place6wa()) ||
-        access(k6waHud05Flag, F_OK) == 0 || (g_bmwUntil && t - g_bmwUntil < 30 * 60000LL)) { last = 0; return false; }
-    Nav s = Nav();
-    s.unit = s.speedLimit = s.exitNo = 0; s.angle = 0; s.hasAngle = s.screen = s.alert = false;   // as readNav
-    s.type = s.type2 = -1; s.dist = -1; s.status = 1; s.mtime = (long)time(0);
-    readSpeed(s);
-    if (s.speedLimit && !last) printf("%9.3f [cluster] no route: the speed sign %d alone\n", t / 1000.0, s.speedLimit);
-    if (s.speedLimit) last = t;
-    if (!last || t - last > 10000) return false;
-    n = s;
-    return true;
-}
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
 }
@@ -1586,7 +1573,7 @@ const int kColourTest = -2;   // nav.type for the colour test: no manoeuvre, pal
 // lanes bigger at the bottom (x 26..95): there a right turn's stem stands (x 51..73), and the sign was drawn over it.
 // kOn6waWide: a plain 6WA drawing into 0x09 / 0x0A (g_wide6wa): right of BMW's pictures (they never pass x 142) and
 // left of BMW's bar 0x16 (about x 200..215): x 150..200, in the 6WA's colours: a white disc, a red ring and black digits; the alert
-// under it, white with a red rim and a black mark
+// under it, white with a red rim and a black mark. The sign with the headlights on: g_lightsOn
 enum BadgePlace { kOn6waWide, kOnMirror, kOnColourHud };
 void badges(BadgePlace at, int limit, bool alert) {
     if (at == kOn6waWide) {
@@ -1604,14 +1591,14 @@ void badges(BadgePlace at, int limit, bool alert) {
             const double cx = g_tune.signX, cy = g_tune.signY, r = g_tune.signR;
             const bool over = alert && g_tune.alertR > 0 && hypot(cx - g_tune.alertX, cy - g_tune.alertY) < r + 3.5 + g_tune.alertR * 1.3;
             const double rs[3] = { r + 3.5, r, r - (r * 0.19 > 2 ? r * 0.19 : 2) };
-            const uint8_t cs[3] = { k6waBlack, k6waRed, k6waWhite };
+            const uint8_t cs[3] = { k6waBlack, g_lightsOn ? k6waWhite : k6waRed, g_lightsOn ? k6waBlack : k6waWhite };
             for (int k = over ? 0 : 1; k < 3; ++k) {
                 colour(g_inst, cs[k]);
                 carrow::Shape h; h.type = 3;
                 for (int i = 0; i < 48; ++i) h.p.push_back(carrow::at(carrow::mk(cx, cy), i * 360.0 / 48, rs[k]));
                 polyline(h);
             }
-            colour(g_inst, k6waBlack);
+            colour(g_inst, g_lightsOn ? k6waWhite : k6waBlack);
             char num[8]; snprintf(num, sizeof(num), "%d", limit);
             vectorNumber(num, cx, cy, r * (strlen(num) >= 3 ? 0.58 : 0.78), strlen(num) >= 3 ? 1.9 : 2.1);
         }
@@ -2216,6 +2203,7 @@ int main(int argc, char** argv) {
     int drawn = -1000, drawnExit = 0, drawnLimit = 0, drawnWhere = 0, hudLimit = 0; long long drawnAngle = -999; std::string drawnExits, drawnLanes; int drawnExitNo = 0;
     bool drawnAlert = false, hudAlert = false;
     unsigned drawnTune = 0;
+    bool drawnLights = false;   // the speed sign drawn for the headlights on
     std::string shownStreet = "\x01", shownHudStreet, shown6waStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield, shownHudShield;
     int lastBar = -1; unsigned lastBmw = 0;
     // BMW's own shapes: the view kind drawn (gv::kFar ...), the HUD's guiding step sent, when the destination was reached,
@@ -2249,6 +2237,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 2; ++i) {
                     char b[160] = "";
                     if (FILE* fp = fopen(kFiles[i], "r")) { size_t k = fread(b, 1, sizeof(b) - 1, fp); b[k] = 0; fclose(fp); }
+                    if (i == 0) g_lightsOn = nbt_day_night(0, b) > 0;
                     now += b; now += '|';
                 }
                 if (!last.empty() && now != last && shown && !g_6wa) {
@@ -2306,10 +2295,8 @@ int main(int argc, char** argv) {
             n.road = ((t - t0) / 20000) % 2 ? "B 40 Fulda" : "A 66 Frankfurt";   // shield changes every 20 s
             n.lanes = "1o,1o,3h,3h"; n.speedLimit = 50;
         } else haveNav = readNav(n);
-        bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
+        const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
-        if (!demo && !liveDemo && !(fresh && (n.status == 1 || n.status == 3)) &&
-            signAlone(g_6wa && !colourHud && !g_small6wa, t, n)) haveNav = fresh = true;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || liveDemo || aaRunning()) &&
                           access(kNavOff, F_OK) != 0;
@@ -2571,7 +2558,7 @@ int main(int argc, char** argv) {
                 const bool changed = big != drawn || ang != drawnAngle || n.exits != drawnExits || exitNumber != drawnExit || laneText != drawnLanes ||
                                      n.exitNo != drawnExitNo ||
                                      limit != drawnLimit || alert != drawnAlert || where != drawnWhere || kind != drawnKind ||
-                                     g_tune.version != drawnTune;
+                                     g_tune.version != drawnTune || (!g_hud05 && !colourHud && here && limit > 0 && g_lightsOn != drawnLights);
                 if (changed) {
                     g_tuneXf = g_wide6wa;   // cluster-6wa-tune moves and scales what goes into the wide area (polyline)
                     g_tuneExtra = (big == 9 || big == 10 || big == 17 || big == 18) && kind != gv::kFar ? 0.95 : 1;   // a sharp turn's near view a little smaller
@@ -2693,6 +2680,7 @@ int main(int argc, char** argv) {
                     g_inst = kDraw;
                     g_tuneXf = false;
                     drawnTune = g_tune.version;
+                    drawnLights = g_lightsOn;
                     drawn = big; drawnAngle = ang; drawnExits = n.exits; drawnExit = exitNumber; drawnLanes = laneText; drawnLimit = limit; drawnAlert = alert;
                     drawnExitNo = n.exitNo;
                     drawnWhere = where; drawnKind = kind;
