@@ -45,10 +45,19 @@ static int sli_is_valid_speed(int v)
     return 0;
 }
 
+/* 1: Android Auto's picture. Waze has its sign low on the right of its map there, over the speed (a car's screen
+ * photographed, 2026-12-27), so the ring is looked for in the lower half, and only the one on the speed's circle counts
+ * (sli_on_speed), or Google Maps', low on the left beside the speed (sli_in_pill); neither the pulse nor the alert, which
+ * are found by their place on CarPlay (red with white digits low on the map read as a limit, and Android Auto's bar of
+ * app icons is where the alert is looked for). Its ring is thin (3 px of 25) and its digits small: the ring is looked for
+ * a little further out too, and ink only within 0.82 of the disc, clear of the ring's edge */
+static int sli_android;
+
 static int sli_is_red(int y, int u, int v)
 {
     /* Google Maps thin 2-px red rings get 4:2:0 chroma-blended with the white pill background (v ~ 145..160) */
-    return y >= 28 && y <= 222 && v >= 144 && u <= 130 && (v - u) >= 26;
+    /* Android Auto: its red comes out pinker in some pictures (Google Maps' 70 with u 131 to 136, 2026-12-27) */
+    return y >= 28 && y <= 222 && v >= 144 && u <= (sli_android ? 138 : 130) && (v - u) >= 26;
 }
 
 static int sli_is_white(int y, int u, int v)
@@ -56,14 +65,6 @@ static int sli_is_white(int y, int u, int v)
     const int du = u - 128, dv = v - 128;
     return y >= 116 && du >= -30 && du <= 30 && dv >= -30 && dv <= 30;
 }
-
-/* 1: Android Auto's picture. Waze has its sign low on the right of its map there, over the speed (a car's screen
- * photographed, 2026-12-27), so the ring is looked for in the lower half, and only the one on the speed's circle counts
- * (sli_on_speed); neither the pulse nor the alert, which are found by their place on CarPlay (red with white digits low
- * on the map read as a limit, and Android Auto's bar of app icons is where the alert is looked for). Its ring is thin
- * (3 px of 25) and its digits small: the ring is looked for a little further out too, and ink only within 0.82 of the
- * disc, clear of the ring's edge */
-static int sli_android;
 
 /* Clamped bilinear sample of Y plane at 1/16th pixel precision */
 static int sli_sample_y(const uint8_t* yp, int ystride, int w, int h, int qx, int qy)
@@ -812,6 +813,56 @@ static int sli_on_speed(const uint8_t* yp, int ystride, const uint8_t* up, const
     return 0;
 }
 
+/* Android Auto: 1 when the ring (cx, cy, rx, ry) is the left end of the pill Google Maps shows the speed in, right of the
+ * sign (its picture, 2026-12-27: ring r 20, the pill from 1.15 r left of its middle to 3 r right, 1.2 r up and 1.3 r down).
+ * White by day, black by night, also while speeding: only the number goes red then. The pill's colour all along its upper
+ * and lower edge and between sign and speed, something else close above and below (by day at least its shadow's grey
+ * line), the edge's end on the right, and a number where the speed is. Not so for a sign on the map or on a card */
+static int sli_in_pill(const uint8_t* yp, int ystride, const uint8_t* up, const uint8_t* vp, int uvstride, int w, int h,
+                       int cx, int cy, int rx, int ry, int x_aspect_q8)
+{
+    if (ry < (2 * rx + 1) * x_aspect_q8 / 512)
+        ry = (2 * rx + 1) * x_aspect_q8 / 512;
+    const int rx_q8 = ry * 65536 / x_aspect_q8;
+#define SLI_PX(pct) (cx + rx_q8 * (pct) / 25600)
+#define SLI_PY(pct) (cy + ry * (pct) / 100)
+#define SLI_OFF(x, y) (abs(yp[(y) * ystride + (x)] - c0) + abs(up[((y) >> 1) * uvstride + ((x) >> 1)] - c1) + \
+                       abs(vp[((y) >> 1) * uvstride + ((x) >> 1)] - c2))
+    if (SLI_PX(270) >= w || SLI_PY(-155) < 0 || SLI_PY(110) >= h)
+        return 0;
+    const int gx = SLI_PX(124), c0 = yp[cy * ystride + gx], c1 = up[(cy >> 1) * uvstride + (gx >> 1)],
+              c2 = vp[(cy >> 1) * uvstride + (gx >> 1)];
+    if ((c0 > 60 && c0 < 200) || abs(c1 - 128) + abs(c2 - 128) > 12)
+        return 0;
+    const int off = c0 <= 60 ? 9 : 16;   /* the night map is dark too */
+    int same = 0, above = 0, below = 0, seen = 0;
+    for (int a = -60; a <= 60; a += 30)
+        same += SLI_OFF(gx, SLI_PY(a)) <= 24;
+    for (int a = 80; a <= 170; a += 15) {
+        const int x = SLI_PX(a);
+        int up_edge = 0, low_edge = 0;
+        same += (SLI_OFF(x, SLI_PY(-95)) <= 24) + (SLI_OFF(x, SLI_PY(100)) <= 24);
+        for (int y = SLI_PY(-155); y < SLI_PY(-100); ++y)
+            up_edge |= SLI_OFF(x, y) > off;
+        for (int y = SLI_PY(110); y < SLI_PY(165) && y < h; ++y)
+            low_edge |= SLI_OFF(x, y) > off;
+        above += up_edge;
+        below += low_edge;
+    }
+    if (same < 17 || above < 6 || below < 6)   /* of 19, 7 and 7 */
+        return 0;
+    int end = 0, ink = 0;
+    for (int x = SLI_PX(190); x < SLI_PX(420) && x < w && !end; ++x)
+        end = SLI_OFF(x, SLI_PY(-95)) > off;
+    for (int y = SLI_PY(-70); y <= SLI_PY(70); ++y)
+        for (int x = SLI_PX(140); x <= SLI_PX(245); ++x, ++seen)
+            ink += abs(yp[y * ystride + x] - c0) > 50;
+#undef SLI_PX
+#undef SLI_PY
+#undef SLI_OFF
+    return end && ink * 100 >= seen * 2 && ink * 100 <= seen * 50;
+}
+
 /* Analyze a YUV 4:2:0 frame with explicit horizontal pixel aspect ratio x_aspect_q8 (256 = 1:1 square pixels,
  * as on all CarPlay resolutions including 1280x480 and 800x480 split800; 410 = 1.6x anamorphic Android Auto) */
 /* 1: the last read's limit was Waze's pulse (the new limit, pulsing as it changes): sli_track shows the alert with it */
@@ -959,7 +1010,8 @@ static int sli_analyze_yuv_aspect(const uint8_t* yp, int ystride, const uint8_t*
             int placed = !sli_android;
             /* squeezed (800x480 full width), the ring reads up to 2 px short both ways: larger ones tried too */
             for (int more = 0; sp > 0 && conf > best_conf && !placed && more <= (x_aspect_q8 > 256 ? 2 : 0); ++more)
-                placed = sli_on_speed(yp, ystride, up, vp, uvstride, w, act_h, cx, cy, rx, ry + more, x_aspect_q8);
+                placed = sli_on_speed(yp, ystride, up, vp, uvstride, w, act_h, cx, cy, rx, ry + more, x_aspect_q8) ||
+                         sli_in_pill(yp, ystride, up, vp, uvstride, w, act_h, cx, cy, rx, ry + more, x_aspect_q8);
             if (sp > 0 && conf > best_conf && placed) {
                 best_speed = sp;
                 best_conf = conf;
